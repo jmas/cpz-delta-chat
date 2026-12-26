@@ -52,7 +52,7 @@ partial relay delivery.
 | Chats | `p` | Edit your profile: name and photo |
 | Chats | `u` | Toggle autostart at boot and after install |
 | Chat | `e` | Pick a color emoji from the grid |
-| Chat | `x` | React to the last message; pick the same emoji again to remove it |
+| Chat | `R` (Shift+R) | React to the last message; pick the same emoji again to remove it |
 | Emoji | `s` | Search emoji by name; Esc clears |
 | Emoji | `s` | Search emoji by name; Esc clears |
 | Composing | `Ctrl+E` | Pick a color emoji at the caret |
@@ -71,8 +71,8 @@ See the Debian package's installed docs and the `Help` screen for the complete
 list. Outgoing bubbles show `sending…`, `sent`, `read` or `not sent`; Files
 lists every attachment with its state. Emoji reactions from contacts appear as
 chips under the message, with counts and a tint for your own reactions. Press
-`x` to react to the last message with an emoji from the grid; choosing your
-current reaction again removes it.
+`R` (Shift+R) to react to the last message with an emoji from the grid;
+choosing your current reaction again removes it.
 
 ## Build
 
