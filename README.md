@@ -9,7 +9,7 @@ Create a chatmail address or sign in with an existing IMAP/SMTP mailbox, join
 chats by QR invite, send text and files, edit your profile, switch or add
 accounts, and pick color emoji from a grid. Chats show contact and group
 pictures from the Delta Chat core, with colored letter tiles when a chat has
-no picture. On Gh0st OS it keeps checking for
+no picture. `i` in a chat opens its profile with a large avatar and details. On Gh0st OS it keeps checking for
 new messages in the background and posts notifications with a home-screen
 unread count. The UI is a normal SDK app: the OS bars, the keys, the menu
 on `8` and Help on `Fn+H`. Messages are end-to-end encrypted between Delta
@@ -62,6 +62,7 @@ partial relay delivery.
 | Chat | `Enter` | Write a message |
 | Chat | `5`, `w` | Write a message |
 | Chat | `7` (single) or `6` (group), `t` | Send a file |
+| Chat | `i` | Open the chat profile: larger avatar, address, status and freshness |
 | Chat | `o` | Open the chat's Files list |
 | Groups | `a` | Add a member by email |
 | Files | `Enter` | Open the selected file |
