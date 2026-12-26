@@ -55,6 +55,7 @@ partial relay delivery.
 | Chats | `u` | Toggle autostart at boot and after install |
 | Chat | `e` | Pick a color emoji from the grid |
 | Chat | `R` (Shift+R) | React to the last message from another user; pick the same emoji again to remove it |
+| Chat | `C` (Shift+C) | Pick a message and copy its text to the shared clipboard |
 | Emoji | `s` | Search emoji by name; Esc clears |
 | Emoji | `s` | Search emoji by name; Esc clears |
 | Composing | `Ctrl+E` | Pick a color emoji at the caret |
@@ -75,7 +76,9 @@ list. Outgoing bubbles show `sending…`, `sent`, `read` or `not sent`; Files
 lists every attachment with its state. Emoji reactions from contacts appear as
 chips under the message, with counts and a tint for your own reactions. Press
 `R` (Shift+R) to react to the last message from another user with an emoji
-from the grid; choosing your current reaction again removes it.
+from the grid; choosing your current reaction again removes it. `C` (Shift+C)
+lists the chat's messages, newest selected; the arrows choose one and Enter
+copies its text to the shared clipboard and shows `Message copied`.
 
 ## Build
 
