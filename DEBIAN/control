@@ -1,0 +1,12 @@
+Package: cpz-delta-chat
+Version: 0.1.0
+Architecture: arm64
+Maintainer: Olex Maslakov <90701+jmas@users.noreply.github.com>
+Homepage: https://github.com/jmas/cpz-delta-chat
+Section: APPLaunch
+Priority: optional
+Description: Delta Chat for the CardputerZero
+ Chats over email with Delta Chat users and ordinary mailboxes. Create a
+ chatmail address or sign in with an existing mailbox, join by QR invite,
+ send files and edit your profile. Runs on Gh0st OS and stock firmware on
+ Gh0st SDK v1.
