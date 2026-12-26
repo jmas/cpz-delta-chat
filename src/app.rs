@@ -40,6 +40,8 @@ const RELOAD: u32 = 13;
 const ACCOUNT: u32 = 14;
 const MY_INVITE: u32 = 15;
 const PROFILE: u32 = 16;
+const AUTOSTART: u32 = 17;
+const AUTOSTART_KEY: &str = "gh0st.app.cpz_delta_chat_desktop.autostart";
 const SEND_FILE: u32 = 24;
 const SAVE_FILE: u32 = 25;
 const OPEN_FILES: u32 = 26;
@@ -237,6 +239,7 @@ pub struct DeltaChat {
     accounts: Vec<AccountEntry>,
     accounts_list: List,
     configured: bool,
+    autostart: bool,
     in_front: bool,
     self_addr: String,
     connectivity: u32,
@@ -310,6 +313,7 @@ impl DeltaChat {
             accounts: Vec::new(),
             accounts_list,
             configured: false,
+            autostart: true,
             in_front: true,
             self_addr: String::new(),
             connectivity: 0,
@@ -354,6 +358,7 @@ impl DeltaChat {
     }
 
     fn start_core(&mut self, cx: &mut Cx) {
+        self.autostart = cx.settings().get_bool(AUTOSTART_KEY).unwrap_or(true);
         let server = self
             .server_override
             .clone()
@@ -2703,6 +2708,7 @@ impl Page for DeltaChat {
                 c.add(Command::action(MY_INVITE, "My invite").keys("i").opens());
                 c.add(Command::action(PROFILE, "Profile").keys("p").opens());
                 c.add(Command::action(ACCOUNT, "Account").keys("a").opens());
+                c.add(Command::toggle(AUTOSTART, "Start automatically", self.autostart).keys("u"));
             }
             Screen::Chat if !self.composing => {
                 let is_group = self.chat.as_ref().is_some_and(|c| c.is_group);
@@ -2829,6 +2835,15 @@ impl Page for DeltaChat {
                 if self.account.is_some() {
                     self.open_accounts(cx);
                 }
+            }
+            AUTOSTART => {
+                self.autostart = !self.autostart;
+                cx.settings().set_bool(AUTOSTART_KEY, self.autostart);
+                cx.toast(if self.autostart {
+                    "Starts automatically"
+                } else {
+                    "Starts only when opened"
+                });
             }
             WRITE => self.start_composing(),
             SEND_EMOJI => self.open_emoji_picker(),

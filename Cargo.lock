@@ -129,7 +129,7 @@ checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 [[package]]
 name = "gh0st-app"
 version = "1.0.0"
-source = "git+https://github.com/jmas/CardPuterZeroOS?branch=cpz-delta-chat-sdk#232ac42bb13d14a2287fabae6d8cb2c35a918408"
+source = "git+https://github.com/jmas/CardPuterZeroOS?branch=cpz-delta-chat-sdk#fc2394457f5fda59f399abb32e1f25d3369feaeb"
 dependencies = [
  "gh0st-core",
  "gh0st-dbus",
@@ -140,7 +140,7 @@ dependencies = [
 [[package]]
 name = "gh0st-core"
 version = "0.7.2"
-source = "git+https://github.com/jmas/CardPuterZeroOS?branch=cpz-delta-chat-sdk#232ac42bb13d14a2287fabae6d8cb2c35a918408"
+source = "git+https://github.com/jmas/CardPuterZeroOS?branch=cpz-delta-chat-sdk#fc2394457f5fda59f399abb32e1f25d3369feaeb"
 dependencies = [
  "libc",
 ]
@@ -148,7 +148,7 @@ dependencies = [
 [[package]]
 name = "gh0st-dbus"
 version = "0.7.2"
-source = "git+https://github.com/jmas/CardPuterZeroOS?branch=cpz-delta-chat-sdk#232ac42bb13d14a2287fabae6d8cb2c35a918408"
+source = "git+https://github.com/jmas/CardPuterZeroOS?branch=cpz-delta-chat-sdk#fc2394457f5fda59f399abb32e1f25d3369feaeb"
 dependencies = [
  "libc",
 ]
@@ -156,7 +156,7 @@ dependencies = [
 [[package]]
 name = "gh0st-ui"
 version = "0.7.2"
-source = "git+https://github.com/jmas/CardPuterZeroOS?branch=cpz-delta-chat-sdk#232ac42bb13d14a2287fabae6d8cb2c35a918408"
+source = "git+https://github.com/jmas/CardPuterZeroOS?branch=cpz-delta-chat-sdk#fc2394457f5fda59f399abb32e1f25d3369feaeb"
 dependencies = [
  "ab_glyph",
  "libc",

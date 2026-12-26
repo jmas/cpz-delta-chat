@@ -49,6 +49,7 @@ partial relay delivery.
 | Chats | `i` | Show your invite QR code |
 | Chats | `a` | Accounts: switch, add or sign out |
 | Chats | `p` | Edit your profile: name and photo |
+| Chats | `u` | Toggle autostart at boot and after install |
 | Chat | `e` | Pick a color emoji from the grid |
 | Emoji | `s` | Search emoji by name; Esc clears |
 | Emoji | `s` | Search emoji by name; Esc clears |

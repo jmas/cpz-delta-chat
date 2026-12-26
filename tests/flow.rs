@@ -456,6 +456,10 @@ fn the_menu_and_help_draw_without_lint_errors() {
     assert!(d.menu_open());
     assert!(d.lint().is_empty(), "{:?}", d.lint());
     d.keys("esc");
+    d.keys("u");
+    assert_eq!(d.toast(), Some("Starts only when opened"));
+    d.keys("u");
+    assert_eq!(d.toast(), Some("Starts automatically"));
     d.keys("fn+h");
     assert!(d.lint().is_empty(), "{:?}", d.lint());
     d.keys("esc");
