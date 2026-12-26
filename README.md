@@ -6,9 +6,10 @@ A Delta Chat client for the **M5Stack CardputerZero**, written in Rust on
 its JSON-RPC server.
 
 Create a chatmail address or sign in with an existing IMAP/SMTP mailbox, join
-chats by QR invite, send text and files, and edit your profile. The UI is a
-normal SDK app: the OS bars, the keys, the menu on `8` and Help on `Fn+H`.
-Messages are end-to-end encrypted between Delta Chat users.
+chats by QR invite, send text and files, edit your profile, and pick color
+emoji from a grid. The UI is a normal SDK app: the OS bars, the keys, the menu
+on `8` and Help on `Fn+H`. Messages are end-to-end encrypted between Delta
+Chat users.
 
 This is an unofficial Delta Chat client.
 
@@ -45,6 +46,8 @@ partial relay delivery.
 | Chats | `r` | Reload chats |
 | Chats | `i` | Show your invite QR code |
 | Chats | `p` | Edit your profile: name and photo |
+| Chat | `e` | Pick a color emoji from the grid |
+| Composing | `Ctrl+E` | Pick a color emoji at the caret |
 | Chats | `8` then Account | Show the address and connection state |
 | Chat | `Enter` | Write a message |
 | Chat | `5`, `w` | Write a message |
@@ -87,9 +90,11 @@ permission is `network`.
 
 ### SDK dependency
 
-The app depends on SDK v1 from `https://github.com/therezor/CardPuterZeroOS`,
-branch `sdk-v1`. The standalone repo keeps its own `Cargo.lock` pinned to the
-SDK commit it was built and tested with.
+The app depends on SDK v1 from `https://github.com/jmas/CardPuterZeroOS`,
+branch `cpz-delta-chat-sdk`, which adds the color emoji pack fallback and
+rounded tile focus on top of `therezor/CardPuterZeroOS` `sdk-v1`. The
+standalone repo keeps its own `Cargo.lock` pinned to the SDK commit it was
+built and tested with.
 
 ## Builds and releases
 
@@ -128,5 +133,7 @@ submission PR comments.
 
 The app is MIT. The Gh0st SDK fonts, icons and code are covered by
 `gh0st-app-NOTICES.txt`; the Delta Chat core binary is MPL-2.0, see
-`deltachat-core-LICENSE.txt`. All three install in
+`deltachat-core-LICENSE.txt`; Twemoji pictures are CC-BY 4.0, see
+`assets/emoji/Twemoji-LICENSE-GRAPHICS.txt`; Noto Emoji is OFL, see
+`assets/fonts/NotoEmoji-OFL.txt`. All install in
 `/usr/share/doc/cpz-delta-chat/`.

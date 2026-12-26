@@ -472,3 +472,67 @@ fn the_menu_and_help_draw_without_lint_errors() {
     d.terminate();
     assert!(d.quit());
 }
+
+#[test]
+fn a_picked_file_appears_before_the_core_replies() {
+    let (script, log) = server("slow_send");
+    let dir = script.parent().unwrap().join("work");
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("notes.txt");
+    std::fs::write(&input, b"hello file").unwrap();
+    let (_home, mut d) = driver(script);
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Chats"));
+    d.keys("enter");
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Alice"));
+    assert!(pump_until(&mut d, 5000, |_| has(&log, "get_messages")));
+    d.pump(200);
+    let before = d.frame().pixels().to_vec();
+    d.keys("t");
+    assert_eq!(d.picks().len(), 1);
+    d.answer_pick(Some(vec![input]));
+    d.pump(100);
+    assert!(has(&log, "misc_send_msg"), "the core got the request");
+    assert_ne!(
+        before,
+        d.frame().pixels(),
+        "the message shows while the core is still copying"
+    );
+    assert!(pump_until(&mut d, 5000, |_| has_param(
+        &log,
+        "misc_send_msg",
+        "notes.txt"
+    )));
+    d.pump(1200);
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+}
+
+#[test]
+fn emoji_picker_inserts_into_the_composer() {
+    let (script, log) = server("ready");
+    let (_home, mut d) = driver(script);
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Chats"));
+    d.keys("enter");
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Alice"));
+    d.pump(200);
+    d.keys("e");
+    assert!(pump_until(&mut d, 1000, |d| d.title() == "Emoji"));
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+    d.keys("right\nenter");
+    assert!(pump_until(&mut d, 1000, |d| d.title() == "Alice"));
+    d.keys("type hi\nenter");
+    assert!(
+        pump_until(&mut d, 5000, |_| has_param(
+            &log,
+            "misc_send_text_message",
+            "hi"
+        )),
+        "the emoji and text send"
+    );
+    let lines = requests(&log);
+    assert!(
+        lines
+            .iter()
+            .any(|(m, l)| { m == "misc_send_text_message" && l.contains("\\ud83d\\ude02hi") }),
+        "the composer kept the picked emoji: {lines:?}"
+    );
+}

@@ -12,9 +12,9 @@ name = "cpz-delta-chat"
 path = "src/main.rs"
 
 [dependencies]
-gh0st-app = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
-gh0st-core = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
-gh0st-ui = { git = "https://github.com/therezor/CardPuterZeroOS", branch = "sdk-v1" }
+gh0st-app = { git = "https://github.com/jmas/CardPuterZeroOS", branch = "cpz-delta-chat-sdk" }
+gh0st-core = { git = "https://github.com/jmas/CardPuterZeroOS", branch = "cpz-delta-chat-sdk" }
+gh0st-ui = { git = "https://github.com/jmas/CardPuterZeroOS", branch = "cpz-delta-chat-sdk" }
 libc = "0.2"
 
 # Gh0st's own profile: small code, one unit, no symbols, for a 512 MB device.

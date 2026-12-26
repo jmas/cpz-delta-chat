@@ -29,8 +29,18 @@ install -m 0644 "$pkg.desktop" "$root/usr/share/APPLaunch/applications/$pkg.desk
 install -m 0755 "$bin" "$root/usr/share/APPLaunch/bin/$pkg"
 install -m 0755 "$server" "$root/usr/share/APPLaunch/bin/deltachat-rpc-server"
 install -m 0644 icon.png "$root/usr/share/APPLaunch/share/images/$pkg.png"
+install -D -m 0644 assets/emoji/twemoji.pack \
+  "$root/usr/share/APPLaunch/share/emoji/twemoji.pack"
+install -D -m 0644 assets/fonts/NotoEmoji.ttf \
+  "$root/usr/share/APPLaunch/share/font/NotoEmoji.ttf"
 install -m 0644 LICENSE "$root/usr/share/doc/$pkg/LICENSE"
 install -m 0644 gh0st-app-NOTICES.txt "$root/usr/share/doc/$pkg/gh0st-app-NOTICES.txt"
 install -m 0644 deltachat-core-LICENSE.txt "$root/usr/share/doc/$pkg/deltachat-core-LICENSE.txt"
+install -m 0644 assets/emoji/Twemoji-LICENSE-GRAPHICS.txt \
+  "$root/usr/share/doc/$pkg/Twemoji-LICENSE-GRAPHICS.txt"
+install -m 0644 assets/emoji/Twemoji-LICENSE.txt \
+  "$root/usr/share/doc/$pkg/Twemoji-LICENSE.txt"
+install -m 0644 assets/fonts/NotoEmoji-OFL.txt \
+  "$root/usr/share/doc/$pkg/NotoEmoji-OFL.txt"
 
 dpkg-deb --root-owner-group --build "$root" "${pkg}_${ver}_${arch}.deb"

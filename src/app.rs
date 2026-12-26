@@ -2,6 +2,7 @@
 //! The Delta Chat core runs as `deltachat-rpc-server` beside the app and is
 //! joined to the SDK's one poll loop through its pipes.
 
+use crate::emojis::EMOJIS;
 use crate::rpc::{self, Core, Reply};
 use gh0st_app::codes;
 use gh0st_app::prelude::*;
@@ -41,6 +42,7 @@ const SEND_FILE: u32 = 24;
 const SAVE_FILE: u32 = 25;
 const OPEN_FILES: u32 = 26;
 const FILES_DELETE: u32 = 27;
+const SEND_EMOJI: u32 = 28;
 
 const D_FILE_DELETE: u32 = 105;
 
@@ -49,6 +51,10 @@ const D_FILE_DELETE: u32 = 105;
 /// so one rejecting relay holds every later message even when the recipient
 /// already got the file.
 const STUCK_SEND_SECS: i64 = 15;
+const TEMP_ID_BASE: u32 = 0xffff_0000;
+const EMOJI_COLS: usize = 7;
+const EMOJI_ROWS: usize = 3;
+
 const WRITE: u32 = 20;
 const ADD_MEMBER: u32 = 21;
 const MARK_READ: u32 = 22;
@@ -64,6 +70,7 @@ enum Screen {
     Files,
     Invite,
     Profile,
+    Emoji,
 }
 
 #[derive(Debug)]
@@ -91,7 +98,7 @@ enum Ask {
     MarkAll,
     Deleted,
     Invite,
-    FileSent { chat: u32, name: String },
+    FileSent { chat: u32, name: String, temp: u32 },
     FileSaved { name: String },
     DownloadRequested { name: String, msg: u32 },
     OpenFileReady { path: PathBuf },
@@ -228,6 +235,10 @@ pub struct DeltaChat {
     profile_name: String,
     profile_avatar: String,
     profile_list: List,
+    emoji_at: usize,
+    emoji_top: usize,
+    emoji_was_composing: bool,
+    next_temp: u32,
     files: Vec<FileEntry>,
     files_list: List,
     pending_save: Option<PendingSave>,
@@ -290,6 +301,10 @@ impl DeltaChat {
             profile_name: String::new(),
             profile_avatar: String::new(),
             profile_list,
+            emoji_at: 0,
+            emoji_top: 0,
+            emoji_was_composing: false,
+            next_temp: u32::MAX,
             files: Vec::new(),
             files_list: List::stopping(),
             pending_save: None,
@@ -648,6 +663,33 @@ impl DeltaChat {
         self.arm_unblock_timer(cx);
     }
 
+    fn open_emoji_picker(&mut self) {
+        if self.chat.is_none() {
+            return;
+        }
+        self.emoji_was_composing = self.composing;
+        if !self.composing {
+            self.start_composing();
+        }
+        self.emoji_at = 0;
+        self.emoji_top = 0;
+        self.screen = Screen::Emoji;
+    }
+
+    fn insert_emoji(&mut self, emoji: char) {
+        self.composer.key(Key::Char(emoji));
+        self.composing = true;
+        self.screen = Screen::Chat;
+    }
+
+    fn close_emoji_picker(&mut self) {
+        if !self.emoji_was_composing {
+            self.composing = false;
+            self.composer.take();
+        }
+        self.screen = Screen::Chat;
+    }
+
     fn send_composer(&mut self, cx: &mut Cx) {
         let mut text = self.composer.take();
         let trimmed = text.trim().to_string();
@@ -889,6 +931,10 @@ impl DeltaChat {
         let Some(entry) = self.files.get(self.files_list.selected()).cloned() else {
             return;
         };
+        if is_temp_id(entry.msg_id) {
+            cx.toast_tone(Tone::Warning, "Still adding file");
+            return;
+        }
         let Some(account) = self.account else {
             return;
         };
@@ -915,8 +961,8 @@ impl DeltaChat {
         let Some(chat) = self.chat.as_ref().map(|c| c.id) else {
             return;
         };
-        match std::fs::metadata(&path) {
-            Ok(m) if m.is_file() => {}
+        let bytes = match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() => m.len(),
             Ok(_) => {
                 cx.toast_tone(Tone::Critical, "Not a file");
                 return;
@@ -925,23 +971,60 @@ impl DeltaChat {
                 cx.toast_tone(Tone::Critical, &format!("Couldn't read file: {e}"));
                 return;
             }
-        }
+        };
         let Some(path_str) = path.to_str() else {
             cx.toast_tone(Tone::Critical, "File name is not UTF-8");
             return;
         };
+        let path_str = path_str.to_string();
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("file")
             .to_string();
         self.check_stuck_attachments(cx, true);
+        let temp = self.alloc_temp_id();
+        let provisional = Message {
+            id: temp,
+            text: String::new(),
+            timestamp: unix_now(),
+            is_info: false,
+            error: None,
+            view_type: guess_view_type(&name).to_string(),
+            file_name: Some(name.clone()),
+            file_path: Some(path_str.clone()),
+            local_path: Some(path_str.clone()),
+            file_bytes: bytes,
+            download_state: "Done".into(),
+            state: 20,
+            sender: "You".into(),
+        };
+        if let Some(view) = self.chat.as_mut().filter(|c| c.id == chat) {
+            view.messages.push(provisional);
+            view.stick_bottom.set(true);
+        }
+        self.sync_files();
         let params = format!(
             "{account},{chat},null,{}, {},null,null",
-            q(path_str),
+            q(&path_str),
             q(&name)
         );
-        self.ask(cx, "misc_send_msg", &params, Ask::FileSent { chat, name });
+        self.ask(
+            cx,
+            "misc_send_msg",
+            &params,
+            Ask::FileSent { chat, name, temp },
+        );
+    }
+
+    fn alloc_temp_id(&mut self) -> u32 {
+        let id = self.next_temp;
+        self.next_temp = if id <= TEMP_ID_BASE + 1 {
+            u32::MAX
+        } else {
+            id - 1
+        };
+        id
     }
 
     fn scroll_chat(&mut self, key: Key) {
@@ -1337,7 +1420,18 @@ impl DeltaChat {
                         return;
                     }
                     if let Some(c) = self.chat.as_mut() {
+                        let pending: Vec<Message> = c
+                            .messages
+                            .iter()
+                            .filter(|m| is_temp_id(m.id))
+                            .cloned()
+                            .collect();
                         c.messages = messages;
+                        for m in pending {
+                            if !c.messages.iter().any(|x| x.id == m.id) {
+                                c.messages.push(m);
+                            }
+                        }
                         c.loading = false;
                     }
                     self.inject_ghosts(chat);
@@ -1503,14 +1597,38 @@ impl DeltaChat {
                     self.toast_bad(cx, &short_error(&e));
                 }
             },
-            Ask::FileSent { chat, name } => match result {
-                Ok(_) => {
-                    if self.chat.as_ref().is_some_and(|c| c.id == chat) {
-                        self.refresh_messages(chat, cx);
+            Ask::FileSent { chat, name, temp } => match result {
+                Ok(v) => {
+                    let parsed = match &v {
+                        Value::Arr(items) => items.get(1).and_then(parse_message),
+                        _ => None,
+                    };
+                    if let Some(c) = self.chat.as_mut().filter(|c| c.id == chat) {
+                        if let Some(mut m) = parsed {
+                            if let Some(old) = c.messages.iter().find(|x| x.id == temp).cloned() {
+                                if m.local_path.is_none() {
+                                    m.local_path = old.local_path;
+                                }
+                                if let Some(pos) = c.messages.iter().position(|x| x.id == temp) {
+                                    c.messages[pos] = m;
+                                } else {
+                                    c.messages.push(m);
+                                }
+                            } else if !c.messages.iter().any(|x| x.id == m.id) {
+                                c.messages.push(m);
+                            }
+                        } else {
+                            c.messages.retain(|x| x.id != temp);
+                        }
                     }
+                    self.sync_files();
                     cx.toast(&format!("Sending {name}…"));
                 }
                 Err(e) => {
+                    if let Some(c) = self.chat.as_mut().filter(|c| c.id == chat) {
+                        c.messages.retain(|x| x.id != temp);
+                    }
+                    self.sync_files();
                     cx.toast_tone(Tone::Critical, &format!("Not sent: {}", short_error(&e)));
                 }
             },
@@ -1842,6 +1960,22 @@ fn file_label(m: &Message) -> String {
     }
 }
 
+fn is_temp_id(id: u32) -> bool {
+    id >= TEMP_ID_BASE
+}
+
+fn guess_view_type(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    match ext {
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "heic" | "heif" | "tif" | "tiff" => "Image",
+        "gif" => "Gif",
+        "mp3" | "ogg" | "opus" | "flac" | "wav" | "m4a" | "aac" => "Audio",
+        "mp4" | "mkv" | "mov" | "webm" | "avi" | "3gp" => "Video",
+        _ => "File",
+    }
+}
+
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2125,6 +2259,7 @@ impl Page for DeltaChat {
             Screen::Files => "Files",
             Screen::Invite => "Invite",
             Screen::Profile => "Profile",
+            Screen::Emoji => "Emoji",
             _ => "Delta Chat",
         }
     }
@@ -2204,6 +2339,7 @@ impl Page for DeltaChat {
                         .chip(5, "pencil", "Write")
                         .opens(),
                 );
+                c.add(Command::action(SEND_EMOJI, "Emoji").keys("e").opens());
                 c.add(
                     Command::action(SEND_FILE, "Send file")
                         .keys("t")
@@ -2324,6 +2460,7 @@ impl Page for DeltaChat {
                 );
             }
             WRITE => self.start_composing(),
+            SEND_EMOJI => self.open_emoji_picker(),
             SEND_FILE => self.pick_send_file(cx),
             SAVE_FILE => self.pick_save_file(cx),
             FILES_DELETE => self.delete_file(cx),
@@ -2747,6 +2884,11 @@ impl Page for DeltaChat {
                 let _ = cx;
                 false
             }
+            Screen::Emoji => {
+                self.close_emoji_picker();
+                let _ = cx;
+                false
+            }
             Screen::Starting => false,
             Screen::Setup | Screen::Chats => true,
         }
@@ -2814,8 +2956,45 @@ impl Page for DeltaChat {
                     }
                 }
             }
+            Screen::Emoji => {
+                let last = EMOJIS.len().saturating_sub(1);
+                let at = match key {
+                    Key::Up => self.emoji_at.saturating_sub(EMOJI_COLS),
+                    Key::Down => (self.emoji_at + EMOJI_COLS).min(last),
+                    Key::Left => self.emoji_at.saturating_sub(1),
+                    Key::Right => (self.emoji_at + 1).min(last),
+                    Key::Other(codes::PAGEUP) => {
+                        self.emoji_at.saturating_sub(EMOJI_COLS * EMOJI_ROWS)
+                    }
+                    Key::Other(codes::PAGEDOWN) => {
+                        (self.emoji_at + EMOJI_COLS * EMOJI_ROWS).min(last)
+                    }
+                    Key::Other(codes::HOME) => 0,
+                    Key::Other(codes::END) => last,
+                    Key::Enter => {
+                        if let Some(&emoji) = EMOJIS.get(self.emoji_at) {
+                            self.insert_emoji(emoji);
+                        }
+                        return;
+                    }
+                    _ => self.emoji_at,
+                };
+                self.emoji_at = at.min(last);
+                let row = self.emoji_at / EMOJI_COLS;
+                if row < self.emoji_top {
+                    self.emoji_top = row;
+                } else if row >= self.emoji_top + EMOJI_ROWS {
+                    self.emoji_top = row + 1 - EMOJI_ROWS;
+                }
+                let max_top = EMOJIS.len().div_ceil(EMOJI_COLS).saturating_sub(EMOJI_ROWS);
+                self.emoji_top = self.emoji_top.min(max_top);
+            }
             Screen::Chat => {
                 if self.composing {
+                    if key == Key::Ctrl('e') {
+                        self.open_emoji_picker();
+                        return;
+                    }
                     if let Some(edit) = self.composer.key(key) {
                         if edit == Edit::Submit {
                             self.send_composer(cx);
@@ -2973,8 +3152,62 @@ impl Page for DeltaChat {
                 ];
                 ui.list(&self.profile_list, &rows);
             }
+            Screen::Emoji => {
+                draw_emoji_grid(ui, self.emoji_at, self.emoji_top);
+            }
         }
     }
+}
+
+fn draw_emoji_grid(ui: &mut Ui, at: usize, top: usize) {
+    let t = *ui.theme();
+    let area = ui.area();
+    let pad = t.m.margin;
+    let gap = t.m.gap;
+    let usable_w = area.w - 2 * pad - t.m.scrollbar_w;
+    let usable_h = area.h - 2 * t.m.grid_v;
+    let cell_w = (usable_w - (EMOJI_COLS as i32 - 1) * gap) / EMOJI_COLS as i32;
+    let cell_h = (usable_h - (EMOJI_ROWS as i32 - 1) * gap) / EMOJI_ROWS as i32;
+    let side = cell_w.min(cell_h).max(20);
+    let total_w = EMOJI_COLS as i32 * side + (EMOJI_COLS as i32 - 1) * gap;
+    let total_h = EMOJI_ROWS as i32 * side + (EMOJI_ROWS as i32 - 1) * gap;
+    let x0 = area.x + (area.w - t.m.scrollbar_w - total_w) / 2;
+    let y0 = area.y + (area.h - total_h) / 2;
+    let f = t.f.big;
+    let em_size = (f.em * 1.08).round() as i32;
+    let c = ui.canvas();
+    for row in 0..EMOJI_ROWS {
+        for col in 0..EMOJI_COLS {
+            let i = (top + row) * EMOJI_COLS + col;
+            let Some(&emoji) = EMOJIS.get(i) else {
+                continue;
+            };
+            let r = Rect::new(
+                x0 + col as i32 * (side + gap),
+                y0 + row as i32 * (side + gap),
+                side,
+                side,
+            );
+            let selected = i == at;
+            if selected {
+                widgets::selection(c, &t, r);
+            } else {
+                c.round_rect(r, t.m.radius_large, t.c.surface);
+            }
+            let mut buf = [0u8; 4];
+            let emoji = emoji.encode_utf8(&mut buf);
+            let w = f.measure(emoji);
+            let x = r.x + (r.w - w) / 2;
+            let base = r.y + (r.h + em_size) / 2 - 1;
+            f.draw(c, x, base, emoji, t.c.fg);
+            if selected {
+                widgets::tile_focus(c, &t, r);
+            }
+        }
+    }
+    let total_rows = EMOJIS.len().div_ceil(EMOJI_COLS);
+    let track = Rect::new(x0 + total_w + gap, y0, t.m.scrollbar_w, total_h);
+    widgets::scrollbar(c, &t, track, top, EMOJI_ROWS, total_rows);
 }
 
 impl DeltaChat {

@@ -7,6 +7,8 @@ import sys
 import time
 
 SCENARIO = "__SCENARIO__"
+slow_send = SCENARIO == "slow_send"
+slow_send = slow_send
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                    os.path.basename(__file__) + ".log")
 
@@ -126,7 +128,7 @@ def seed():
     ]
 
 
-if SCENARIO == "ready":
+if SCENARIO in ("ready", "slow_send"):
     seed()
 elif SCENARIO == "stuck":
     seed()
@@ -210,6 +212,8 @@ for line in sys.stdin:
         reply(rid, mid)
         emit("MsgsChanged", chatId=chat, msgId=mid)
     elif method == "misc_send_msg":
+        if slow_send:
+            time.sleep(1)
         chat = params[1]
         text = params[2] or ""
         path = params[3]
