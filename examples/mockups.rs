@@ -26,7 +26,7 @@ fn main() {
     println!("wrote {}", out.display());
 }
 
-fn scenes() -> [Scene; 7] {
+fn scenes() -> [Scene; 8] {
     [
         Scene {
             name: "01-setup",
@@ -68,6 +68,12 @@ fn scenes() -> [Scene; 7] {
             name: "07-emoji",
             scenario: "ready",
             keys: "enter\ne",
+            wait_ms: 200,
+        },
+        Scene {
+            name: "08-accounts",
+            scenario: "ready",
+            keys: "a",
             wait_ms: 200,
         },
     ]

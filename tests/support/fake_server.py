@@ -14,7 +14,9 @@ LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 lock = None
 accounts = [] if SCENARIO == "fresh" else [1]
-configured = SCENARIO not in ("unconfigured", "fresh")
+configured_ids = set() if SCENARIO in ("unconfigured", "fresh") else {1}
+addrs = {1: "me@example.org"}
+selected_account = accounts[0] if accounts else None
 next_contact = 100
 next_chat = 20
 next_msg = 100
@@ -128,7 +130,7 @@ def seed():
     ]
 
 
-if SCENARIO in ("ready", "slow_send"):
+if SCENARIO in ("ready", "slow_send", "incoming"):
     seed()
 elif SCENARIO == "stuck":
     seed()
@@ -152,25 +154,64 @@ for line in sys.stdin:
 
     if method == "get_all_account_ids":
         reply(rid, accounts)
+    elif method == "get_selected_account_id":
+        reply(rid, selected_account)
     elif method == "add_account":
+        global next_account
         if not accounts:
-            accounts.append(1)
-        reply(rid, 1)
+            aid = 1
+        else:
+            aid = max(accounts) + 1
+        accounts.append(aid)
+        addrs[aid] = f"account{aid}@example.org"
+        selected_account = aid
+        reply(rid, aid)
+    elif method == "get_all_accounts":
+        out = []
+        for aid in accounts:
+            if aid in configured_ids:
+                out.append({
+                    "kind": "Configured", "id": aid,
+                    "displayName": profile.get("displayname") if aid == 1 else f"Account {aid}",
+                    "profileImage": None, "color": "#347700",
+                    "privateTag": None,
+                })
+            else:
+                out.append({"kind": "Unconfigured", "id": aid})
+        reply(rid, out)
+    elif method == "select_account":
+        selected_account = params[0]
+        reply(rid, None)
+    elif method == "remove_account":
+        aid = params[0]
+        accounts[:] = [a for a in accounts if a != aid]
+        configured_ids.discard(aid)
+        addrs.pop(aid, None)
+        selected_account = accounts[0] if accounts else None
+        reply(rid, None)
     elif method == "is_configured":
-        reply(rid, configured)
+        reply(rid, params[0] in configured_ids)
     elif method == "init_transports":
-        configured = True
+        configured_ids.add(params[0])
+        if params[0] not in accounts:
+            accounts.append(params[0])
+        addrs.setdefault(params[0], f"account{params[0]}@example.org")
         reply(rid, None)
     elif method == "add_or_update_transport":
+        aid = params[0]
         param = params[1] if len(params) > 1 else {}
         if "bad" in str(param.get("addr", "")) or param.get("password") == "bad":
             error(rid, "Error:\n\n“Login failed.”")
         else:
-            configured = True
+            configured_ids.add(aid)
+            if isinstance(param, dict) and param.get("addr"):
+                addrs[aid] = param["addr"]
             reply(rid, None)
     elif method == "list_transports":
-        reply(rid, [{"addr": "me@example.org", "password": ""}])
-    elif method == "start_io" or method == "marknoticed_chat" \
+        aid = params[0]
+        reply(rid, [{"addr": addrs.get(aid, f"account{aid}@example.org"), "password": ""}])
+    elif method == "start_io" or method == "stop_io" \
+            or method == "marknoticed_chat" \
             or method == "marknoticed_all_chats" or method == "markseen_msgs" \
             or method == "maybe_network" or method == "add_contact_to_chat":
         reply(rid, None)
@@ -211,6 +252,32 @@ for line in sys.stdin:
                          who=sender("Me", "me@example.org")))
         reply(rid, mid)
         emit("MsgsChanged", chatId=chat, msgId=mid)
+        if SCENARIO == "incoming":
+            emit("IncomingMsg", chatId=11, msgId=5)
+    elif method == "get_message_notification_info":
+        mid = params[1]
+        found = None
+        for cid, ms in messages.items():
+            for m in ms:
+                if m["id"] == mid:
+                    found = (cid, m)
+                    break
+            if found:
+                break
+        if not found:
+            error(rid, "Message does not exist")
+        else:
+            cid, m = found
+            name = chats.get(cid, {}).get("name", "Chat")
+            who = m.get("sender", {}).get("displayName", "")
+            text = m.get("text") or m.get("fileName") or "New message"
+            reply(rid, {
+                "id": mid, "chatId": cid, "accountId": 1,
+                "image": None, "imageMimeType": None,
+                "chatName": name, "chatProfileImage": None,
+                "summaryPrefix": "" if m.get("fromId") == 1 else who,
+                "summaryText": text,
+            })
     elif method == "misc_send_msg":
         if slow_send:
             time.sleep(1)

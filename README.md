@@ -6,8 +6,10 @@ A Delta Chat client for the **M5Stack CardputerZero**, written in Rust on
 its JSON-RPC server.
 
 Create a chatmail address or sign in with an existing IMAP/SMTP mailbox, join
-chats by QR invite, send text and files, edit your profile, and pick color
-emoji from a grid. The UI is a normal SDK app: the OS bars, the keys, the menu
+chats by QR invite, send text and files, edit your profile, switch or add
+accounts, and pick color emoji from a grid. On Gh0st OS it keeps checking for
+new messages in the background and posts notifications with a home-screen
+unread count. The UI is a normal SDK app: the OS bars, the keys, the menu
 on `8` and Help on `Fn+H`. Messages are end-to-end encrypted between Delta
 Chat users.
 
@@ -45,8 +47,10 @@ partial relay delivery.
 | Chats | `7`, `m` | Mark all chats read |
 | Chats | `r` | Reload chats |
 | Chats | `i` | Show your invite QR code |
+| Chats | `a` | Accounts: switch, add or sign out |
 | Chats | `p` | Edit your profile: name and photo |
 | Chat | `e` | Pick a color emoji from the grid |
+| Emoji | `s` | Search emoji by name; Esc clears |
 | Emoji | `s` | Search emoji by name; Esc clears |
 | Composing | `Ctrl+E` | Pick a color emoji at the caret |
 | Chats | `8` then Account | Show the address and connection state |

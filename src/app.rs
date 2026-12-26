@@ -6,10 +6,10 @@ use crate::emojis::EMOJIS;
 use crate::rpc::{self, Core, Reply};
 use gh0st_app::codes;
 use gh0st_app::prelude::*;
-use gh0st_app::{Pick, PickSpec};
+use gh0st_app::{Pick, PickSpec, Post};
 use gh0st_core::json::Value;
 use gh0st_core::rt;
-use gh0st_ui::color::mix;
+use gh0st_ui::color::{Color, hex, mix, parse_hex};
 use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::text::fold;
 use gh0st_ui::widgets;
@@ -31,6 +31,7 @@ const D_INVITE: u32 = 103;
 const D_DELETE: u32 = 104;
 const D_PROFILE_NAME: u32 = 106;
 const D_PROFILE_REMOVE_PHOTO: u32 = 107;
+const D_ACCOUNT_LOGOUT: u32 = 108;
 
 const NEW_CHAT: u32 = 10;
 const NEW_GROUP: u32 = 11;
@@ -73,16 +74,26 @@ enum Screen {
     Invite,
     Profile,
     Emoji,
+    Accounts,
 }
 
 #[derive(Debug)]
 enum Ask {
     Ignore,
     Accounts,
+    StartAccount(Vec<u32>),
+    AccountsList,
+    AccountAddr(u32),
+    AddedAccount,
+    SwitchAccount(u32),
+    AccountRemoved,
+    AccountsAfterLogout,
+    CancelAccount(u32),
+    IncomingNotice { chat: u32 },
     AddAccount,
     CheckConfigured(u32),
     InitTransports(u32),
-    AddTransport,
+    AddTransport(u32),
     Transports,
     Connectivity,
     ChatIds,
@@ -119,6 +130,16 @@ struct ChatItem {
     fresh: u32,
     is_group: bool,
     is_request: bool,
+    letter: char,
+    color: Color,
+}
+
+#[derive(Clone)]
+struct AccountEntry {
+    id: u32,
+    addr: String,
+    name: String,
+    configured: bool,
 }
 
 #[derive(Clone)]
@@ -210,8 +231,13 @@ pub struct DeltaChat {
     server_override: Option<PathBuf>,
     core: Option<Core>,
     pending: BTreeMap<u64, Ask>,
+    notified: BTreeMap<u32, u32>,
     account: Option<u32>,
+    pending_account: Option<u32>,
+    accounts: Vec<AccountEntry>,
+    accounts_list: List,
     configured: bool,
+    in_front: bool,
     self_addr: String,
     connectivity: u32,
     screen: Screen,
@@ -273,12 +299,18 @@ impl DeltaChat {
         setup_list.set_len(2);
         let mut profile_list = List::stopping();
         profile_list.set_len(3);
+        let accounts_list = List::stopping();
         DeltaChat {
             server_override,
             core: None,
             pending: BTreeMap::new(),
+            notified: BTreeMap::new(),
             account: None,
+            pending_account: None,
+            accounts: Vec::new(),
+            accounts_list,
             configured: false,
+            in_front: true,
             self_addr: String::new(),
             connectivity: 0,
             screen: Screen::Starting,
@@ -335,7 +367,6 @@ impl DeltaChat {
         let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
         let accounts = data.join("accounts");
         self.cache = cache_dir(cx);
-        self.load_ghosts();
         match Core::spawn(cx, &server, &accounts) {
             Ok(mut core) => {
                 core.request_event(cx);
@@ -379,19 +410,113 @@ impl DeltaChat {
     }
 
     fn finish_setup(&mut self, account: u32, cx: &mut Cx) {
+        self.clear_all_notices(cx);
+        if self.account.is_some() && self.account != Some(account) {
+            self.save_ghosts();
+        }
         self.account = Some(account);
+        self.pending_account = None;
         self.configured = true;
         self.configuring = false;
         self.config_error = None;
-        self.screen = Screen::Starting;
+        self.self_addr.clear();
+        self.connectivity = 0;
+        self.chats.clear();
         self.chats_loaded = false;
+        self.chat_list.set_len(0);
         self.chat_list.select(0);
+        self.chat = None;
+        self.composing = false;
+        self.composer.take();
+        self.files.clear();
+        self.files_list.set_len(0);
+        self.ghosts.clear();
+        self.load_ghosts();
+        self.screen = Screen::Starting;
         let p = account.to_string();
         self.ask(cx, "list_transports", &p, Ask::Transports);
         self.ask(cx, "start_io", &p, Ask::Ignore);
         self.ask(cx, "get_connectivity", &p, Ask::Connectivity);
         self.load_profile(cx);
         self.reload_chats(cx);
+    }
+
+    fn setup_account(&self) -> Option<u32> {
+        self.pending_account.or(self.account)
+    }
+
+    fn open_accounts(&mut self, cx: &mut Cx) {
+        self.screen = Screen::Accounts;
+        self.accounts_list.select(0);
+        self.reload_accounts(cx);
+    }
+
+    fn reload_accounts(&mut self, cx: &mut Cx) {
+        self.ask(cx, "get_all_accounts", "", Ask::AccountsList);
+    }
+
+    fn sync_accounts_list(&mut self) {
+        self.accounts_list.set_len(self.accounts.len() + 2);
+    }
+
+    fn switch_account(&mut self, id: u32, cx: &mut Cx) {
+        if self.account == Some(id) {
+            return;
+        }
+        if let Some(old) = self.account {
+            self.ask(cx, "stop_io", &old.to_string(), Ask::Ignore);
+        }
+        self.ask(
+            cx,
+            "select_account",
+            &id.to_string(),
+            Ask::SwitchAccount(id),
+        );
+    }
+
+    fn state_name(&self) -> &'static str {
+        match self.connectivity {
+            4000 => "Connected",
+            3000 => "Getting messages",
+            2000 => "Connecting",
+            1000 => "Offline",
+            _ => "Not checked",
+        }
+    }
+
+    fn clear_chat_notice(&mut self, chat: u32, cx: &mut Cx) {
+        self.notified.remove(&chat);
+        cx.unpost(&format!("chat-{chat}"));
+    }
+
+    fn clear_all_notices(&mut self, cx: &mut Cx) {
+        for chat in self.notified.keys().copied().collect::<Vec<_>>() {
+            cx.unpost(&format!("chat-{chat}"));
+        }
+        self.notified.clear();
+    }
+
+    fn post_chat_notice(&mut self, chat: u32, title: &str, body: &str, cx: &mut Cx) {
+        let title = if title.trim().is_empty() {
+            self.chats
+                .iter()
+                .find(|c| c.id == chat)
+                .map_or("Delta Chat", |c| c.name.as_str())
+                .to_string()
+        } else {
+            one_line(title, 60)
+        };
+        let body = one_line(body, 100);
+        let count = *self.notified.get(&chat).unwrap_or(&1);
+        cx.post_with(
+            &format!("chat-{chat}"),
+            &title,
+            &body,
+            Post {
+                count,
+                ..Post::default()
+            },
+        );
     }
 
     fn load_profile(&mut self, cx: &mut Cx) {
@@ -447,6 +572,7 @@ impl DeltaChat {
         let Some(account) = self.account else {
             return;
         };
+        self.clear_chat_notice(item.id, cx);
         self.clear_pending_files();
         self.files.clear();
         self.files_list.set_len(0);
@@ -468,11 +594,25 @@ impl DeltaChat {
         self.composer.set("");
     }
 
+    fn ghost_file(&self) -> Option<PathBuf> {
+        let account = self.account?;
+        Some(self.cache.as_ref()?.join(format!("ghosts-{account}.tsv")))
+    }
+
     fn load_ghosts(&mut self) {
-        let Some(cache) = self.cache.as_ref() else {
+        let Some(path) = self.ghost_file() else {
             return;
         };
-        let Ok(text) = std::fs::read_to_string(cache.join("ghosts.tsv")) else {
+        let text = std::fs::read_to_string(&path).ok().or_else(|| {
+            (self.account == Some(1))
+                .then(|| {
+                    self.cache
+                        .as_ref()
+                        .and_then(|c| std::fs::read_to_string(c.join("ghosts.tsv")).ok())
+                })
+                .flatten()
+        });
+        let Some(text) = text else {
             return;
         };
         let mut out = Vec::new();
@@ -514,6 +654,9 @@ impl DeltaChat {
     }
 
     fn save_ghosts(&self) {
+        let Some(path) = self.ghost_file() else {
+            return;
+        };
         let Some(cache) = self.cache.as_ref() else {
             return;
         };
@@ -535,8 +678,7 @@ impl DeltaChat {
                 pct_encode(local),
             ));
         }
-        let path = cache.join("ghosts.tsv");
-        let tmp = cache.join("ghosts.tsv.tmp");
+        let tmp = path.with_extension("tsv.tmp");
         if std::fs::write(&tmp, out).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
         }
@@ -563,7 +705,8 @@ impl DeltaChat {
     fn copy_to_sent_cache(&self, m: &Message) -> Option<String> {
         let src = m.file_path.as_deref()?;
         let cache = self.cache.as_ref()?;
-        let dir = cache.join("sent").join(m.id.to_string());
+        let account = self.account.unwrap_or(0);
+        let dir = cache.join("sent").join(format!("{account}-{}", m.id));
         std::fs::create_dir_all(&dir).ok()?;
         let dst = dir.join(safe_filename(&file_label(m)));
         if !dst.is_file() {
@@ -1078,7 +1221,8 @@ impl DeltaChat {
         if self.configuring {
             return;
         }
-        let Some(account) = self.account_or_warn(cx) else {
+        let Some(account) = self.setup_account() else {
+            cx.toast_tone(Tone::Warning, "No account yet");
             return;
         };
         self.configuring = true;
@@ -1109,7 +1253,8 @@ impl DeltaChat {
         if self.configuring {
             return;
         }
-        let Some(account) = self.account_or_warn(cx) else {
+        let Some(account) = self.setup_account() else {
+            cx.toast_tone(Tone::Warning, "No account yet");
             return;
         };
         self.configuring = true;
@@ -1122,7 +1267,12 @@ impl DeltaChat {
             q(&password)
         );
         password.into_bytes().fill(0);
-        self.ask(cx, "add_or_update_transport", &params, Ask::AddTransport);
+        self.ask(
+            cx,
+            "add_or_update_transport",
+            &params,
+            Ask::AddTransport(account),
+        );
     }
 
     fn handle_new_chat(&mut self, text: &str, cx: &mut Cx) {
@@ -1180,17 +1330,16 @@ impl DeltaChat {
         match ask {
             Ask::Ignore => {}
             Ask::Accounts => match result {
-                Ok(Value::Arr(ids)) => {
-                    if let Some(id) = ids
-                        .first()
-                        .and_then(Value::as_int)
-                        .and_then(|n| u32::try_from(n).ok())
-                    {
-                        self.account = Some(id);
-                        let p = id.to_string();
-                        self.ask(cx, "is_configured", &p, Ask::CheckConfigured(id));
-                    } else {
+                Ok(Value::Arr(items)) => {
+                    let ids: Vec<u32> = items
+                        .iter()
+                        .filter_map(Value::as_int)
+                        .filter_map(|n| u32::try_from(n).ok())
+                        .collect();
+                    if ids.is_empty() {
                         self.ask(cx, "add_account", "", Ask::AddAccount);
+                    } else {
+                        self.ask(cx, "get_selected_account_id", "", Ask::StartAccount(ids));
                     }
                 }
                 Ok(_) => self.server_error = Some("Bad account list".into()),
@@ -1198,6 +1347,140 @@ impl DeltaChat {
                     self.server_error = Some(format!("Delta Chat: {}", short_error(&e)));
                 }
             },
+            Ask::StartAccount(ids) => {
+                let selected = result
+                    .ok()
+                    .and_then(|v| v.as_int())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|id| ids.contains(id))
+                    .or_else(|| ids.first().copied());
+                if let Some(id) = selected {
+                    self.account = Some(id);
+                    let p = id.to_string();
+                    self.ask(cx, "is_configured", &p, Ask::CheckConfigured(id));
+                }
+            }
+            Ask::AccountsList => match result {
+                Ok(Value::Arr(items)) => {
+                    let mut accounts = Vec::new();
+                    for item in items {
+                        let Some(id) = item
+                            .get("id")
+                            .and_then(Value::as_int)
+                            .and_then(|n| u32::try_from(n).ok())
+                        else {
+                            continue;
+                        };
+                        let kind = item.str("kind").unwrap_or("");
+                        let configured = matches!(kind, "Configured" | "configured");
+                        let name = item.str("displayName").unwrap_or("").to_string();
+                        accounts.push(AccountEntry {
+                            id,
+                            addr: String::new(),
+                            name,
+                            configured,
+                        });
+                    }
+                    self.accounts = accounts;
+                    self.sync_accounts_list();
+                    let ids: Vec<u32> = self.accounts.iter().map(|a| a.id).collect();
+                    for id in ids {
+                        self.ask(cx, "list_transports", &id.to_string(), Ask::AccountAddr(id));
+                    }
+                }
+                Ok(_) => self.toast_bad(cx, "Bad account list"),
+                Err(e) => self.toast_bad(cx, &short_error(&e)),
+            },
+            Ask::AccountAddr(id) => {
+                if let Ok(Value::Arr(items)) = result
+                    && let Some(addr) = items.first().and_then(|v| v.str("addr"))
+                    && let Some(a) = self.accounts.iter_mut().find(|a| a.id == id)
+                {
+                    a.addr = addr.to_string();
+                }
+                self.sync_accounts_list();
+            }
+            Ask::AddedAccount => match result {
+                Ok(v) => {
+                    if let Some(id) = v.as_int().and_then(|n| u32::try_from(n).ok()) {
+                        self.pending_account = Some(id);
+                        self.setup_list.select(0);
+                        self.screen = Screen::Setup;
+                    } else {
+                        self.toast_bad(cx, "Couldn't add account");
+                    }
+                }
+                Err(e) => self.toast_bad(cx, &format!("Couldn't add account: {}", short_error(&e))),
+            },
+            Ask::SwitchAccount(id) => match result {
+                Ok(_) => {
+                    self.finish_setup(id, cx);
+                    cx.toast("Account switched");
+                }
+                Err(e) => self.toast_bad(cx, &format!("Couldn't switch: {}", short_error(&e))),
+            },
+            Ask::AccountRemoved => match result {
+                Ok(_) => {
+                    self.account = None;
+                    self.pending_account = None;
+                    self.configured = false;
+                    self.chats.clear();
+                    self.chats_loaded = false;
+                    self.chat = None;
+                    self.self_addr.clear();
+                    self.connectivity = 0;
+                    self.ghosts.clear();
+                    self.screen = Screen::Starting;
+                    self.ask(cx, "get_all_account_ids", "", Ask::AccountsAfterLogout);
+                }
+                Err(e) => {
+                    self.toast_bad(cx, &format!("Couldn't sign out: {}", short_error(&e)));
+                    self.reload_accounts(cx);
+                }
+            },
+            Ask::AccountsAfterLogout => match result {
+                Ok(Value::Arr(items)) => {
+                    let ids: Vec<u32> = items
+                        .iter()
+                        .filter_map(Value::as_int)
+                        .filter_map(|n| u32::try_from(n).ok())
+                        .collect();
+                    if let Some(id) = ids.first().copied() {
+                        self.account = Some(id);
+                        let p = id.to_string();
+                        self.ask(cx, "select_account", &p, Ask::Ignore);
+                        self.ask(cx, "is_configured", &p, Ask::CheckConfigured(id));
+                    } else {
+                        self.ask(cx, "add_account", "", Ask::AddAccount);
+                    }
+                }
+                Ok(_) => self.reload_accounts(cx),
+                Err(e) => self.toast_bad(cx, &short_error(&e)),
+            },
+            Ask::CancelAccount(id) => {
+                self.pending_account = None;
+                self.reload_accounts(cx);
+                let _ = id;
+            }
+            Ask::IncomingNotice { chat } => {
+                let (title, body) = match result {
+                    Ok(v) => {
+                        let name = v.str("chatName").unwrap_or("");
+                        let prefix = v.str("summaryPrefix").unwrap_or("");
+                        let text = v.str("summaryText").unwrap_or("");
+                        let body = if text.is_empty() {
+                            "New message".to_string()
+                        } else if prefix.is_empty() {
+                            text.to_string()
+                        } else {
+                            format!("{prefix}: {text}")
+                        };
+                        (name.to_string(), body)
+                    }
+                    Err(_) => (String::new(), "New message".to_string()),
+                };
+                self.post_chat_notice(chat, &title, &body, cx);
+            }
             Ask::AddAccount => match result {
                 Ok(v) => {
                     if let Some(id) = v.as_int().and_then(|n| u32::try_from(n).ok()) {
@@ -1216,7 +1499,19 @@ impl DeltaChat {
                 Ok(Value::Bool(true)) => {
                     self.config_error = None;
                     cx.idle();
-                    self.finish_setup(account, cx);
+                    if self.pending_account == Some(account) {
+                        if let Some(old) = self.account {
+                            self.ask(cx, "stop_io", &old.to_string(), Ask::Ignore);
+                        }
+                        self.ask(
+                            cx,
+                            "select_account",
+                            &account.to_string(),
+                            Ask::SwitchAccount(account),
+                        );
+                    } else {
+                        self.finish_setup(account, cx);
+                    }
                 }
                 Ok(_) => {
                     self.configuring = false;
@@ -1241,14 +1536,10 @@ impl DeltaChat {
                     self.fail(cx, "Couldn't create the account", &e);
                 }
             },
-            Ask::AddTransport => match result {
+            Ask::AddTransport(account) => match result {
                 Ok(_) => {
                     cx.idle();
                     self.configuring = false;
-                    let Some(account) = self.account else {
-                        self.screen = Screen::Setup;
-                        return;
-                    };
                     let p = account.to_string();
                     self.ask(cx, "is_configured", &p, Ask::CheckConfigured(account));
                 }
@@ -1340,6 +1631,9 @@ impl DeltaChat {
                         let is_group = item.str("chatType").is_some_and(|t| t != "Single");
                         let is_request =
                             matches!(item.get("isContactRequest"), Some(Value::Bool(true)));
+                        let raw_color = item.str("color").unwrap_or("");
+                        let color = chat_color(id, &name, raw_color);
+                        let letter = chat_letter(&name);
                         chats.push(ChatItem {
                             id,
                             name,
@@ -1347,6 +1641,8 @@ impl DeltaChat {
                             fresh,
                             is_group,
                             is_request,
+                            letter,
+                            color,
                         });
                     }
                     self.chats = chats;
@@ -1367,6 +1663,8 @@ impl DeltaChat {
                                     fresh: 0,
                                     is_group: false,
                                     is_request: false,
+                                    letter: 'C',
+                                    color: chat_color(open, "Chat", ""),
                                 },
                                 cx,
                             );
@@ -1587,6 +1885,7 @@ impl DeltaChat {
             Ask::MarkAll => match result {
                 Ok(_) => {
                     cx.toast("Marked read");
+                    self.clear_all_notices(cx);
                     self.reload_chats(cx);
                     if let Some(chat) = self.chat.as_ref() {
                         let id = chat.id;
@@ -1810,18 +2109,27 @@ impl DeltaChat {
             | "SecurejoinJoinerProgress" => {
                 if kind == "IncomingMsg" {
                     let chat_id = uint(event.get("chatId"));
-                    let elsewhere = self
-                        .chat
-                        .as_ref()
-                        .is_none_or(|c| c.id != chat_id || self.screen != Screen::Chat);
+                    let msg_id = uint(event.get("msgId"));
+                    let elsewhere = !self.in_front
+                        || self
+                            .chat
+                            .as_ref()
+                            .is_none_or(|c| c.id != chat_id || self.screen != Screen::Chat);
                     if elsewhere {
-                        let name = self
-                            .chats
-                            .iter()
-                            .find(|c| c.id == chat_id)
-                            .map(|c| c.name.as_str())
-                            .unwrap_or("Delta Chat");
-                        cx.notify(&format!("New message in {name}"));
+                        let count = self.notified.entry(chat_id).or_insert(0);
+                        *count = count.saturating_add(1);
+                        if let Some(account) = self.account
+                            && msg_id > 0
+                        {
+                            self.ask(
+                                cx,
+                                "get_message_notification_info",
+                                &format!("{account},{msg_id}"),
+                                Ask::IncomingNotice { chat: chat_id },
+                            );
+                        } else {
+                            self.post_chat_notice(chat_id, "", "New message", cx);
+                        }
                     }
                 }
                 self.schedule_refresh(cx);
@@ -1979,6 +2287,39 @@ fn file_label(m: &Message) -> String {
         Some(n) if !n.is_empty() => safe_filename(n),
         _ => attachment_kind(&m.view_type).to_string(),
     }
+}
+
+const CHAT_COLORS: [Color; 10] = [
+    hex("#347700"),
+    hex("#0078b8"),
+    hex("#716700"),
+    hex("#c47f00"),
+    hex("#d12e6a"),
+    hex("#9b59b6"),
+    hex("#2aa198"),
+    hex("#e06c75"),
+    hex("#7a5c9c"),
+    hex("#3d8b6d"),
+];
+
+fn chat_letter(name: &str) -> char {
+    let ch = name
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .or_else(|| name.chars().find(|c| !c.is_whitespace()))
+        .unwrap_or('#');
+    ch.to_uppercase().next().unwrap_or(ch)
+}
+
+fn chat_color(id: u32, name: &str, raw: &str) -> Color {
+    parse_hex(raw).unwrap_or_else(|| {
+        let mut h = 2_166_136_261u32;
+        for b in name.bytes().chain(id.to_le_bytes()) {
+            h ^= u32::from(b);
+            h = h.wrapping_mul(16_777_619);
+        }
+        CHAT_COLORS[h as usize % CHAT_COLORS.len()]
+    })
 }
 
 fn is_temp_id(id: u32) -> bool {
@@ -2289,6 +2630,8 @@ impl Page for DeltaChat {
             Screen::Invite => "Invite",
             Screen::Profile => "Profile",
             Screen::Emoji => "Emoji",
+            Screen::Accounts => "Accounts",
+            Screen::Setup | Screen::Email if self.pending_account.is_some() => "Add account",
             _ => "Delta Chat",
         }
     }
@@ -2359,7 +2702,7 @@ impl Page for DeltaChat {
                 c.add(Command::action(RELOAD, "Reload").keys("r"));
                 c.add(Command::action(MY_INVITE, "My invite").keys("i").opens());
                 c.add(Command::action(PROFILE, "Profile").keys("p").opens());
-                c.add(Command::action(ACCOUNT, "Account"));
+                c.add(Command::action(ACCOUNT, "Account").keys("a").opens());
             }
             Screen::Chat if !self.composing => {
                 let is_group = self.chat.as_ref().is_some_and(|c| c.is_group);
@@ -2483,22 +2826,9 @@ impl Page for DeltaChat {
                 self.load_profile(cx);
             }
             ACCOUNT => {
-                let addr = if self.self_addr.is_empty() {
-                    "No address yet".to_string()
-                } else {
-                    self.self_addr.clone()
-                };
-                let state = match self.connectivity {
-                    4000 => "Connected",
-                    3000 => "Getting messages",
-                    2000 => "Connecting",
-                    1000 => "Offline",
-                    _ => "Not checked",
-                };
-                cx.ask(
-                    D_INVITE + 10,
-                    Dialog::confirm("Account", &format!("{addr}\n{state}")).yes("ok"),
-                );
+                if self.account.is_some() {
+                    self.open_accounts(cx);
+                }
             }
             WRITE => self.start_composing(),
             SEND_EMOJI => self.open_emoji_picker(),
@@ -2542,6 +2872,7 @@ impl Page for DeltaChat {
                         Ask::Ignore,
                     );
                 }
+                self.clear_chat_notice(chat_id, cx);
                 cx.toast("Marked read");
             }
             LEAVE_OR_DELETE => {
@@ -2690,6 +3021,16 @@ impl Page for DeltaChat {
                     },
                 );
             }
+            (D_ACCOUNT_LOGOUT, Answer::Yes(_)) => {
+                if let Some(account) = self.account {
+                    self.ask(
+                        cx,
+                        "remove_account",
+                        &account.to_string(),
+                        Ask::AccountRemoved,
+                    );
+                }
+            }
             (D_DELETE, Answer::Yes(_)) => {
                 let Some(account) = self.account else {
                     return;
@@ -2698,6 +3039,7 @@ impl Page for DeltaChat {
                     return;
                 };
                 self.clear_pending_files();
+                self.clear_chat_notice(chat.id, cx);
                 self.files.clear();
                 self.files_list.set_len(0);
                 self.screen = Screen::Chats;
@@ -2882,6 +3224,13 @@ impl Page for DeltaChat {
         }
     }
 
+    fn front(&mut self, front: bool, cx: &mut Cx) {
+        self.in_front = front;
+        if front {
+            self.refresh_now(cx);
+        }
+    }
+
     fn network_changed(&mut self, cx: &mut Cx) {
         if self.configured {
             self.ask(cx, "maybe_network", "", Ask::Ignore);
@@ -2924,6 +3273,23 @@ impl Page for DeltaChat {
             Screen::Profile => {
                 self.screen = Screen::Chats;
                 let _ = cx;
+                false
+            }
+            Screen::Accounts => {
+                self.screen = Screen::Chats;
+                let _ = cx;
+                false
+            }
+            Screen::Setup if self.pending_account.is_some() => {
+                if let Some(id) = self.pending_account.take() {
+                    self.ask(
+                        cx,
+                        "remove_account",
+                        &id.to_string(),
+                        Ask::CancelAccount(id),
+                    );
+                }
+                self.screen = Screen::Accounts;
                 false
             }
             Screen::Emoji => {
@@ -2972,6 +3338,51 @@ impl Page for DeltaChat {
                     && let Some(entry) = self.files.get(i).cloned()
                 {
                     self.open_file_entry(entry, cx);
+                }
+            }
+            Screen::Accounts => {
+                if let Some(Action::Open(i)) = self.accounts_list.key(key) {
+                    if i < self.accounts.len() {
+                        let entry = self.accounts[i].clone();
+                        if self.account == Some(entry.id) {
+                            self.reload_accounts(cx);
+                        } else if entry.configured {
+                            self.switch_account(entry.id, cx);
+                        } else {
+                            self.pending_account = Some(entry.id);
+                            self.setup_list.select(0);
+                            self.screen = Screen::Setup;
+                        }
+                    } else if i == self.accounts.len() {
+                        self.ask(cx, "add_account", "", Ask::AddedAccount);
+                    } else if let Some(account) = self.account {
+                        let label = self
+                            .accounts
+                            .iter()
+                            .find(|a| a.id == account)
+                            .map(|a| {
+                                if !a.addr.is_empty() {
+                                    a.addr.clone()
+                                } else if !a.name.is_empty() {
+                                    a.name.clone()
+                                } else {
+                                    format!("account {}", a.id)
+                                }
+                            })
+                            .unwrap_or_else(|| "this account".to_string());
+                        cx.ask(
+                            D_ACCOUNT_LOGOUT,
+                            Dialog::confirm(
+                                "Sign out?",
+                                &format!(
+                                    "Remove {label} from this device? Local chats and keys are deleted."
+                                ),
+                            )
+                            .yes("sign out")
+                            .danger()
+                            .hold(),
+                        );
+                    }
                 }
             }
             Screen::Profile => {
@@ -3151,26 +3562,32 @@ impl Page for DeltaChat {
                     return;
                 }
                 let counts: Vec<String> = self.chats.iter().map(|c| c.fresh.to_string()).collect();
-                let rows: Vec<Row> = self
+                let items: Vec<widgets::AppItem> = self
                     .chats
                     .iter()
                     .enumerate()
                     .map(|(i, c)| {
-                        let icon = if c.is_group { "users" } else { APP_ICON };
-                        if c.fresh > 0 {
-                            Row::tag(&c.name, &counts[i], Tone::Ok)
-                                .note(&c.summary)
-                                .icon(icon)
+                        let tag = if c.fresh > 0 {
+                            Some((counts[i].as_str(), Tone::Ok))
                         } else if c.is_request {
-                            Row::tag(&c.name, "New", Tone::Warning)
-                                .note(&c.summary)
-                                .icon(icon)
+                            Some(("New", Tone::Warning))
                         } else {
-                            Row::link(&c.name).note(&c.summary).icon(icon)
+                            None
+                        };
+                        widgets::AppItem {
+                            label: &c.name,
+                            note: &c.summary,
+                            visual: widgets::Visual::Letter {
+                                ch: c.letter,
+                                tint: c.color,
+                            },
+                            pinned: false,
+                            count: 0,
+                            tag,
                         }
                     })
                     .collect();
-                ui.list(&self.chat_list, &rows);
+                ui.apps(&self.chat_list, &items);
             }
             Screen::Chat => self.draw_chat(ui),
             Screen::Files => {
@@ -3188,6 +3605,57 @@ impl Page for DeltaChat {
                     })
                     .collect();
                 ui.list(&self.files_list, &rows);
+            }
+            Screen::Accounts => {
+                let state = self.state_name();
+                let labels: Vec<String> = self
+                    .accounts
+                    .iter()
+                    .map(|a| {
+                        if !a.addr.is_empty() {
+                            a.addr.clone()
+                        } else if !a.name.is_empty() {
+                            a.name.clone()
+                        } else {
+                            format!("Account {}", a.id)
+                        }
+                    })
+                    .collect();
+                let notes: Vec<String> = self
+                    .accounts
+                    .iter()
+                    .map(|a| {
+                        let mut parts = Vec::new();
+                        if !a.name.is_empty() && !a.addr.is_empty() && a.name != a.addr {
+                            parts.push(a.name.clone());
+                        }
+                        if self.account == Some(a.id) {
+                            parts.push(state.to_string());
+                        }
+                        if !a.configured {
+                            parts.push("Not set up".to_string());
+                        }
+                        parts.join(" · ")
+                    })
+                    .collect();
+                let mut rows: Vec<Row> = self
+                    .accounts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| {
+                        let mut row = Row::link(&labels[i]).icon("user");
+                        if !notes[i].is_empty() {
+                            row = row.note(&notes[i]);
+                        }
+                        if self.account == Some(a.id) {
+                            row = row.value("Current");
+                        }
+                        row
+                    })
+                    .collect();
+                rows.push(Row::link("Add account").icon("plus"));
+                rows.push(Row::link("Sign out").icon("power").danger());
+                ui.list(&self.accounts_list, &rows);
             }
             Screen::Invite => {
                 if self.invite_loading {

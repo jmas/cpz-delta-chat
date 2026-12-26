@@ -573,3 +573,118 @@ fn emoji_search_filters_by_name() {
     );
     assert!(d.lint().is_empty(), "{:?}", d.lint());
 }
+
+#[test]
+fn accounts_can_be_added_switched_and_signed_out() {
+    let (script, log) = server("ready");
+    let (_home, mut d) = driver(script);
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Chats"));
+    d.keys("a");
+    assert!(pump_until(&mut d, 2000, |d| d.title() == "Accounts"));
+    assert!(pump_until(&mut d, 3000, |_| {
+        has(&log, "get_all_accounts") && has_param(&log, "list_transports", "[1]")
+    }));
+    d.pump(100);
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+
+    // Add a chatmail account: the setup screen opens for the new id.
+    d.keys("down\nenter");
+    assert!(pump_until(&mut d, 1000, |_| has(&log, "add_account")));
+    assert!(pump_until(&mut d, 1000, |d| d.title() == "Add account"));
+    d.keys("enter");
+    assert!(
+        pump_until(&mut d, 5000, |_| has_param(
+            &log,
+            "init_transports",
+            "[2,null]"
+        )),
+        "the new account is configured"
+    );
+    assert!(
+        pump_until(&mut d, 5000, |d| d.title() == "Chats"),
+        "the new account opens"
+    );
+    assert!(has_param(&log, "select_account", "[2]"));
+    assert!(has_param(&log, "stop_io", "[1]"));
+    assert!(pump_until(&mut d, 3000, |_| has_param(
+        &log, "start_io", "[2]"
+    )));
+
+    // Account list has account 1, account 2, Add account and Sign out.
+    d.keys("a");
+    assert!(pump_until(&mut d, 2000, |d| d.title() == "Accounts"));
+    assert!(pump_until(&mut d, 3000, |_| {
+        requests(&log)
+            .iter()
+            .filter(|(m, _)| m == "get_all_accounts")
+            .count()
+            >= 2
+    }));
+    d.pump(100);
+    d.keys("enter");
+    assert!(
+        pump_until(&mut d, 5000, |d| d.title() == "Chats"),
+        "switches to account 1"
+    );
+    assert!(has_param(&log, "select_account", "[1]"));
+    assert!(has_param(&log, "stop_io", "[2]"));
+
+    // Sign out the current account: account 2 becomes current.
+    d.keys("a");
+    assert!(pump_until(&mut d, 2000, |d| d.title() == "Accounts"));
+    assert!(pump_until(&mut d, 3000, |_| {
+        requests(&log)
+            .iter()
+            .filter(|(m, _)| m == "get_all_accounts")
+            .count()
+            >= 3
+    }));
+    d.pump(100);
+    d.keys("down\ndown\ndown\nenter");
+    assert_eq!(d.dialog().map(|d| d.0), Some("Sign out?"));
+    d.keys("down 7").wait(800);
+    assert!(
+        pump_until(&mut d, 5000, |_| has_param(&log, "remove_account", "[1]")),
+        "removes account 1"
+    );
+    assert!(
+        pump_until(&mut d, 5000, |d| d.title() == "Chats"),
+        "account 2 stays open"
+    );
+    assert!(has_param(&log, "start_io", "[2]"));
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+}
+
+#[test]
+fn incoming_message_posts_a_notice_and_clears_it_on_open() {
+    let (script, log) = server("incoming");
+    let (_home, mut d) = driver(script);
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Chats"));
+    d.keys("enter");
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Alice"));
+    assert!(pump_until(&mut d, 3000, |_| has(&log, "get_messages")));
+    d.keys("enter\ntype hi\nenter");
+    assert!(pump_until(&mut d, 5000, |_| has_param(
+        &log,
+        "get_message_notification_info",
+        "[1,5]"
+    )));
+    assert!(pump_until(&mut d, 3000, |d| {
+        d.notices().iter().any(|n| n.tag == "chat-11")
+    }));
+    let n = d
+        .notices()
+        .into_iter()
+        .find(|n| n.tag == "chat-11")
+        .unwrap();
+    assert_eq!(n.title, "Team");
+    assert_eq!(n.body, "Bob: Works");
+    assert_eq!(n.count, 1);
+
+    d.keys("esc");
+    assert!(pump_until(&mut d, 2000, |d| d.title() == "Chats"));
+    d.keys("down\nenter");
+    assert!(pump_until(&mut d, 3000, |d| d.title() == "Team"));
+    assert!(pump_until(&mut d, 1000, |d| d.notices().is_empty()));
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+}
