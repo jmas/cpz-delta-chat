@@ -134,7 +134,7 @@ def seed():
     ]
 
 
-if SCENARIO in ("ready", "slow_send", "incoming", "reaction"):
+if SCENARIO in ("ready", "slow_send", "incoming", "reaction", "reaction_send"):
     seed()
 elif SCENARIO == "stuck":
     seed()
@@ -257,6 +257,23 @@ for line in sys.stdin:
                     }
             emit("ReactionsChanged", chatId=10, msgId=2,
                  contactId=10, reaction="👍")
+    elif method == "send_reaction":
+        mid = params[1]
+        reaction = " ".join(params[2] if len(params) > 2 else [])
+        for ms in messages.values():
+            for m in ms:
+                if m["id"] == mid:
+                    if reaction:
+                        m["reactions"] = {
+                            "reactionsByContact": {"1": [reaction]},
+                            "reactions": [{"emoji": reaction, "count": 1,
+                                           "isFromSelf": True}],
+                        }
+                    else:
+                        m["reactions"] = None
+        reply(rid, mid)
+        emit("ReactionsChanged", chatId=10, msgId=mid,
+             contactId=1, reaction=reaction)
     elif method == "misc_send_text_message":
         chat = params[1]
         text = params[2]

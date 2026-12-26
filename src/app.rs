@@ -48,6 +48,7 @@ const OPEN_FILES: u32 = 26;
 const FILES_DELETE: u32 = 27;
 const SEND_EMOJI: u32 = 28;
 const EMOJI_FIND: u32 = 29;
+const REACT: u32 = 30;
 
 const D_FILE_DELETE: u32 = 105;
 
@@ -122,6 +123,7 @@ enum Ask {
     ProfileName,
     ProfileAvatar,
     SavedProfile { message: &'static str },
+    Reacted { removed: bool },
 }
 
 #[derive(Clone)]
@@ -278,6 +280,7 @@ pub struct DeltaChat {
     emoji_top: usize,
     emoji_search: Search,
     emoji_was_composing: bool,
+    reaction_msg: Option<u32>,
     next_temp: u32,
     files: Vec<FileEntry>,
     files_list: List,
@@ -352,6 +355,7 @@ impl DeltaChat {
             emoji_top: 0,
             emoji_search: Search::new(),
             emoji_was_composing: false,
+            reaction_msg: None,
             next_temp: u32::MAX,
             files: Vec::new(),
             files_list: List::stopping(),
@@ -592,6 +596,7 @@ impl DeltaChat {
         self.chat = Some(ChatView::new(item.id, item.name.clone(), item.is_group));
         self.screen = Screen::Chat;
         self.composing = false;
+        self.reaction_msg = None;
         self.composer.take();
         self.ask(
             cx,
@@ -828,6 +833,7 @@ impl DeltaChat {
         if self.chat.is_none() {
             return;
         }
+        self.reaction_msg = None;
         self.emoji_was_composing = self.composing;
         if !self.composing {
             self.start_composing();
@@ -838,14 +844,77 @@ impl DeltaChat {
         self.screen = Screen::Emoji;
     }
 
-    fn insert_emoji(&mut self, emoji: char) {
+    fn open_reaction_picker(&mut self, cx: &mut Cx) {
+        let Some(chat_id) = self.chat.as_ref().map(|c| c.id) else {
+            return;
+        };
+        let ghost_ids: Vec<u32> = self
+            .ghosts
+            .iter()
+            .filter(|g| g.chat == chat_id)
+            .map(|g| g.msg.id)
+            .collect();
+        let target = self.chat.as_ref().and_then(|c| {
+            c.messages
+                .iter()
+                .rev()
+                .find(|m| !m.is_info && !is_temp_id(m.id) && !ghost_ids.contains(&m.id))
+                .map(|m| m.id)
+        });
+        let Some(msg_id) = target else {
+            cx.toast_tone(Tone::Warning, "No message to react to");
+            return;
+        };
+        self.reaction_msg = Some(msg_id);
+        self.emoji_was_composing = false;
+        self.emoji_at = 0;
+        self.emoji_top = 0;
+        self.emoji_search.cancel();
+        self.screen = Screen::Emoji;
+    }
+
+    fn insert_emoji(&mut self, emoji: char, cx: &mut Cx) {
+        if self.reaction_msg.is_some() {
+            self.send_reaction(emoji, cx);
+            return;
+        }
         self.composer.key(Key::Char(emoji));
         self.composing = true;
         self.emoji_search.cancel();
         self.screen = Screen::Chat;
     }
 
+    fn send_reaction(&mut self, emoji: char, cx: &mut Cx) {
+        let Some(msg_id) = self.reaction_msg.take() else {
+            return;
+        };
+        let Some(account) = self.account else {
+            return;
+        };
+        let selected = emoji.to_string();
+        let current = self
+            .chat
+            .as_ref()
+            .and_then(|c| c.messages.iter().find(|m| m.id == msg_id))
+            .and_then(|m| m.reactions.iter().find(|r| r.from_self))
+            .map(|r| r.emoji.clone());
+        let removed = current.as_deref() == Some(selected.as_str());
+        let params = if removed {
+            format!("{account},{msg_id},[]")
+        } else {
+            format!("{account},{msg_id},[{}]", q(&selected))
+        };
+        self.emoji_search.cancel();
+        self.screen = Screen::Chat;
+        self.ask(cx, "send_reaction", &params, Ask::Reacted { removed });
+    }
+
     fn close_emoji_picker(&mut self) {
+        if self.reaction_msg.take().is_some() {
+            self.emoji_search.cancel();
+            self.screen = Screen::Chat;
+            return;
+        }
         if !self.emoji_was_composing {
             self.composing = false;
             self.composer.take();
@@ -2054,6 +2123,24 @@ impl DeltaChat {
                     );
                 }
             },
+            Ask::Reacted { removed } => match result {
+                Ok(_) => {
+                    if let Some(chat) = self.chat.as_ref().map(|c| c.id) {
+                        self.refresh_messages(chat, cx);
+                    }
+                    cx.toast(if removed {
+                        "Reaction removed"
+                    } else {
+                        "Reaction sent"
+                    });
+                }
+                Err(e) => {
+                    cx.toast_tone(
+                        Tone::Critical,
+                        &format!("Couldn't react: {}", short_error(&e)),
+                    );
+                }
+            },
         }
     }
 
@@ -2740,6 +2827,7 @@ impl Page for DeltaChat {
             Screen::Files => "Files",
             Screen::Invite => "Invite",
             Screen::Profile => "Profile",
+            Screen::Emoji if self.reaction_msg.is_some() => "React",
             Screen::Emoji => "Emoji",
             Screen::Accounts => "Accounts",
             Screen::Setup | Screen::Email if self.pending_account.is_some() => "Add account",
@@ -2827,6 +2915,11 @@ impl Page for DeltaChat {
                         .opens(),
                 );
                 c.add(Command::action(SEND_EMOJI, "Emoji").keys("e").opens());
+                c.add(
+                    Command::action(REACT, "React to last message")
+                        .keys("x")
+                        .opens(),
+                );
                 c.add(
                     Command::action(SEND_FILE, "Send file")
                         .keys("t")
@@ -2954,6 +3047,7 @@ impl Page for DeltaChat {
             WRITE => self.start_composing(),
             SEND_EMOJI => self.open_emoji_picker(),
             EMOJI_FIND => self.start_emoji_search(),
+            REACT => self.open_reaction_picker(cx),
             SEND_FILE => self.pick_send_file(cx),
             SAVE_FILE => self.pick_save_file(cx),
             FILES_DELETE => self.delete_file(cx),
@@ -3547,7 +3641,7 @@ impl Page for DeltaChat {
                             let results = self.emoji_results();
                             if let Some(&idx) = results.get(self.emoji_at) {
                                 let emoji = EMOJIS[idx].ch;
-                                self.insert_emoji(emoji);
+                                self.insert_emoji(emoji, cx);
                             }
                             return;
                         }
@@ -3573,7 +3667,7 @@ impl Page for DeltaChat {
                     Key::Enter => {
                         if let Some(&idx) = results.get(self.emoji_at) {
                             let emoji = EMOJIS[idx].ch;
-                            self.insert_emoji(emoji);
+                            self.insert_emoji(emoji, cx);
                         }
                         return;
                     }
