@@ -50,6 +50,7 @@ partial relay delivery.
 | Chats | `7`, `m` | Mark all chats read |
 | Chats | `r` | Reload chats |
 | Chats | `i` | Show your invite QR code |
+| Invite | `C` (Shift+C) | Copy your invite link to the shared clipboard |
 | Chats | `a` | Accounts: switch, add or sign out |
 | Chats | `p` | Edit your profile: name and photo |
 | Chats | `u` | Toggle autostart at boot and after install |
@@ -78,7 +79,8 @@ chips under the message, with counts and a tint for your own reactions. Press
 `R` (Shift+R) to react to the last message from another user with an emoji
 from the grid; choosing your current reaction again removes it. `C` (Shift+C)
 lists the chat's messages, newest selected; the arrows choose one and Enter
-copies its text to the shared clipboard and shows `Message copied`.
+copies its text to the shared clipboard and shows `Message copied`. On the
+invite screen, `C` (Shift+C) copies the invite link and shows `Invite link copied`.
 
 ## Build
 
