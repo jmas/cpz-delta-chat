@@ -68,7 +68,8 @@ partial relay delivery.
 
 See the Debian package's installed docs and the `Help` screen for the complete
 list. Outgoing bubbles show `sending…`, `sent`, `read` or `not sent`; Files
-lists every attachment with its state.
+lists every attachment with its state. Emoji reactions from contacts appear as
+chips under the message, with counts and a tint for your own reactions.
 
 ## Build
 

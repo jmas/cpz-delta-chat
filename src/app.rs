@@ -145,6 +145,13 @@ struct AccountEntry {
 }
 
 #[derive(Clone)]
+struct Reaction {
+    emoji: String,
+    count: u32,
+    from_self: bool,
+}
+
+#[derive(Clone)]
 struct Message {
     id: u32,
     text: String,
@@ -159,6 +166,7 @@ struct Message {
     download_state: String,
     state: u32,
     sender: String,
+    reactions: Vec<Reaction>,
 }
 
 #[derive(Clone)]
@@ -652,6 +660,7 @@ impl DeltaChat {
                     download_state: "Done".into(),
                     state: 26,
                     sender: "You".into(),
+                    reactions: Vec::new(),
                 },
             });
         }
@@ -1167,6 +1176,7 @@ impl DeltaChat {
             download_state: "Done".into(),
             state: 20,
             sender: "You".into(),
+            reactions: Vec::new(),
         };
         if let Some(view) = self.chat.as_mut().filter(|c| c.id == chat) {
             view.messages.push(provisional);
@@ -2211,6 +2221,7 @@ fn parse_message(value: &Value) -> Option<Message> {
         .and_then(Value::as_int)
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0);
+    let reactions = parse_reactions(value.get("reactions"));
     Some(Message {
         id,
         text,
@@ -2225,7 +2236,34 @@ fn parse_message(value: &Value) -> Option<Message> {
         download_state,
         state,
         sender,
+        reactions,
     })
+}
+
+fn parse_reactions(value: Option<&Value>) -> Vec<Reaction> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let Some(Value::Arr(items)) = value.get("reactions") else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|r| {
+            let emoji = r.str("emoji")?.to_string();
+            let count = r
+                .get("count")
+                .and_then(Value::as_int)
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(1);
+            let from_self = matches!(r.get("isFromSelf"), Some(Value::Bool(true)));
+            Some(Reaction {
+                emoji,
+                count,
+                from_self,
+            })
+        })
+        .collect()
 }
 
 fn pct_encode(s: &str) -> String {
@@ -2525,6 +2563,17 @@ fn q(s: &str) -> String {
     out
 }
 
+struct ReactionChip {
+    label: String,
+    from_self: bool,
+    width: i32,
+}
+
+struct ReactionRow {
+    chips: Vec<ReactionChip>,
+    width: i32,
+}
+
 struct Block {
     info: bool,
     outgoing: bool,
@@ -2533,9 +2582,57 @@ struct Block {
     icon: Option<&'static str>,
     icon_w: i32,
     lines: Vec<String>,
+    reaction_rows: Vec<ReactionRow>,
     height: i32,
     bubble_w: i32,
     line_h: i32,
+}
+
+fn layout_reactions(t: &Theme, m: &Message, width: i32) -> Vec<ReactionRow> {
+    let max_w = width.max(20);
+    let gap = 4;
+    let mut rows: Vec<ReactionRow> = Vec::new();
+    let mut row = ReactionRow {
+        chips: Vec::new(),
+        width: 0,
+    };
+    for reaction in &m.reactions {
+        if reaction.emoji.is_empty() {
+            continue;
+        }
+        let mut label = reaction.emoji.clone();
+        if reaction.count > 1 {
+            label.push(' ');
+            label.push_str(&reaction.count.to_string());
+        }
+        let width = (t.f.body.measure(&label) + 12).min(max_w);
+        let needed = if row.chips.is_empty() {
+            width
+        } else {
+            row.width + gap + width
+        };
+        if !row.chips.is_empty() && needed > max_w {
+            rows.push(row);
+            row = ReactionRow {
+                chips: Vec::new(),
+                width: 0,
+            };
+        }
+        row.width = if row.chips.is_empty() {
+            width
+        } else {
+            row.width + gap + width
+        };
+        row.chips.push(ReactionChip {
+            label,
+            from_self: reaction.from_self,
+            width,
+        });
+    }
+    if !row.chips.is_empty() {
+        rows.push(row);
+    }
+    rows
 }
 
 fn block_layout(t: &Theme, width: i32, m: &Message, connected: bool) -> Block {
@@ -2558,6 +2655,7 @@ fn block_layout(t: &Theme, width: i32, m: &Message, connected: bool) -> Block {
             icon: None,
             icon_w: 0,
             lines,
+            reaction_rows: Vec::new(),
             height,
             bubble_w: 0,
             line_h: t.f.small.line,
@@ -2575,6 +2673,13 @@ fn block_layout(t: &Theme, width: i32, m: &Message, connected: bool) -> Block {
     let max_w = lines.iter().map(|l| t.f.body.measure(l)).max().unwrap_or(0);
     let bubble_w = (max_w + icon_w + 2 * pad_h).clamp(36, width - 8);
     let bubble_h = lines.len() as i32 * t.f.body.line + 2 * pad_v;
+    let reaction_rows = layout_reactions(t, m, width - 8);
+    let reaction_h = if reaction_rows.is_empty() {
+        0
+    } else {
+        let chip_h = t.f.body.line + 4;
+        2 + reaction_rows.len() as i32 * chip_h + (reaction_rows.len() as i32 - 1) * 2
+    };
     let time = if m.timestamp > 0 {
         let tm = rt::local_at(m.timestamp);
         format!("  {:02}:{:02}", tm.hour, tm.minute)
@@ -2595,7 +2700,7 @@ fn block_layout(t: &Theme, width: i32, m: &Message, connected: bool) -> Block {
         ("", false)
     };
     let header = format!("{}{}{}", m.sender, time, status);
-    let height = t.f.small.line + bubble_h + gap;
+    let height = t.f.small.line + bubble_h + reaction_h + gap;
     Block {
         info: false,
         outgoing,
@@ -2604,6 +2709,7 @@ fn block_layout(t: &Theme, width: i32, m: &Message, connected: bool) -> Block {
         icon,
         icon_w,
         lines,
+        reaction_rows,
         height,
         bubble_w,
         line_h: t.f.body.line,
@@ -3921,8 +4027,105 @@ fn draw_messages(c: &mut gh0st_ui::Canvas, t: &Theme, r: Rect, chat: &ChatView, 
                     }
                     line_y += b.line_h;
                 }
+                if !b.reaction_rows.is_empty() {
+                    let chip_h = b.line_h + 4;
+                    let mut row_y = by + bubble_h + 2;
+                    for row in &b.reaction_rows {
+                        let mut chip_x = if b.outgoing {
+                            r.x + r.w - row.width
+                        } else {
+                            r.x
+                        };
+                        for chip in &row.chips {
+                            if row_y >= r.y && row_y + chip_h <= r.bottom() {
+                                let fill = if chip.from_self {
+                                    mix(t.c.surface, t.c.accent, 32)
+                                } else {
+                                    t.c.surface
+                                };
+                                c.round_rect(
+                                    Rect::new(chip_x, row_y, chip.width, chip_h),
+                                    t.m.radius,
+                                    fill,
+                                );
+                                let base = row_y + (chip_h + t.f.body.cap()) / 2;
+                                t.f.body.draw_elided(
+                                    c,
+                                    chip_x + 6,
+                                    base,
+                                    &chip.label,
+                                    (chip.width - 12).max(1),
+                                    t.c.fg,
+                                );
+                            }
+                            chip_x += chip.width + 4;
+                        }
+                        row_y += chip_h + 2;
+                    }
+                }
             }
         }
         y = bottom;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reactions_parse_counts_and_the_self_flag() {
+        let value = gh0st_core::json::parse(
+            r#"{"reactionsByContact":{"10":["👍"]},"reactions":[{"emoji":"👍","count":2,"isFromSelf":true},{"emoji":"❤","count":1,"isFromSelf":false}]}"#
+                .as_bytes(),
+        )
+        .unwrap();
+        let reactions = parse_reactions(Some(&value));
+        assert_eq!(reactions.len(), 2);
+        assert_eq!(reactions[0].emoji, "👍");
+        assert_eq!(reactions[0].count, 2);
+        assert!(reactions[0].from_self);
+        assert_eq!(reactions[1].emoji, "❤");
+        assert_eq!(reactions[1].count, 1);
+        assert!(!reactions[1].from_self);
+    }
+
+    #[test]
+    fn reaction_chips_wrap_inside_the_message_column() {
+        let message = Message {
+            id: 1,
+            text: "Hello".into(),
+            timestamp: 0,
+            is_info: false,
+            error: None,
+            view_type: "Text".into(),
+            file_name: None,
+            file_path: None,
+            local_path: None,
+            file_bytes: 0,
+            download_state: "Done".into(),
+            state: 26,
+            sender: "Alice".into(),
+            reactions: vec![
+                Reaction {
+                    emoji: "👍".into(),
+                    count: 2,
+                    from_self: false,
+                },
+                Reaction {
+                    emoji: "❤".into(),
+                    count: 1,
+                    from_self: true,
+                },
+            ],
+        };
+        let t = Theme::default();
+        let block = block_layout(&t, 70, &message, true);
+        assert!(!block.reaction_rows.is_empty());
+        assert!(block.reaction_rows.len() >= 2);
+        for row in &block.reaction_rows {
+            assert!(row.width <= 62, "row overflowed: {}", row.width);
+        }
+        assert!(block.height > t.f.small.line + t.f.body.line + 8);
     }
 }

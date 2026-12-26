@@ -22,6 +22,7 @@ next_chat = 20
 next_msg = 100
 events = []
 event_waiter = None
+reaction_sent = False
 chats = {}
 messages = {}
 profile = {"displayname": "Me", "selfavatar": None}
@@ -71,7 +72,7 @@ def sender(name="Alice", address="alice@example.org"):
 def make_message(mid, chat, from_id, text, timestamp, info=False,
                  view="Text", error_text=None, who=None,
                  file_name=None, file_path=None, download_state="Done",
-                 state=26):
+                 state=26, reactions=None):
     return {
         "kind": "message",
         "id": mid, "chatId": chat, "fromId": from_id,
@@ -88,7 +89,7 @@ def make_message(mid, chat, from_id, text, timestamp, info=False,
         "file": file_path, "fileMime": None, "fileBytes": 0,
         "fileName": file_name, "webxdcHref": None,
         "downloadState": download_state, "originalMsgId": None,
-        "savedMessageId": None, "isPinned": False, "reactions": None,
+        "savedMessageId": None, "isPinned": False, "reactions": reactions,
         "vcardContact": None,
     }
 
@@ -117,7 +118,10 @@ def seed():
         make_message(4, 10, 10,
                      "A long message with enough words to wrap onto a second "
                      "line in the chat view and maybe a third one too, so the "
-                     "scrollbar has something to show. 😀👍", 1700000120),
+                     "scrollbar has something to show. 😀👍", 1700000120,
+                     reactions={"reactionsByContact": {"10": ["❤"]},
+                                "reactions": [{"emoji": "❤", "count": 1,
+                                               "isFromSelf": False}]}),
         make_message(6, 10, 10, "", 1700000130, view="File",
                      file_name="report.txt", file_path="/tmp/fake/report.txt"),
     ]
@@ -130,7 +134,7 @@ def seed():
     ]
 
 
-if SCENARIO in ("ready", "slow_send", "incoming"):
+if SCENARIO in ("ready", "slow_send", "incoming", "reaction"):
     seed()
 elif SCENARIO == "stuck":
     seed()
@@ -242,6 +246,17 @@ for line in sys.stdin:
                 if m["id"] in wanted:
                     out[str(m["id"])] = m
         reply(rid, out)
+        if SCENARIO == "reaction" and not reaction_sent:
+            reaction_sent = True
+            for m in messages.get(10, []):
+                if m["id"] == 2:
+                    m["reactions"] = {
+                        "reactionsByContact": {"10": ["👍"]},
+                        "reactions": [{"emoji": "👍", "count": 1,
+                                       "isFromSelf": False}],
+                    }
+            emit("ReactionsChanged", chatId=10, msgId=2,
+                 contactId=10, reaction="👍")
     elif method == "misc_send_text_message":
         chat = params[1]
         text = params[2]

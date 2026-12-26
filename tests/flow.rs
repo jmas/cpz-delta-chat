@@ -692,3 +692,24 @@ fn incoming_message_posts_a_notice_and_clears_it_on_open() {
     assert!(pump_until(&mut d, 1000, |d| d.notices().is_empty()));
     assert!(d.lint().is_empty(), "{:?}", d.lint());
 }
+
+#[test]
+fn reactions_on_a_sent_message_refresh_from_the_core() {
+    let (script, log) = server("reaction");
+    let (_home, mut d) = driver(script);
+    assert!(pump_until(&mut d, 20000, |d| d.title() == "Chats"));
+    d.keys("enter");
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Alice"));
+    assert!(
+        pump_until(&mut d, 5000, |_| {
+            requests(&log)
+                .iter()
+                .filter(|(method, _)| method == "get_messages")
+                .count()
+                >= 2
+        }),
+        "ReactionsChanged asks the core for the messages again"
+    );
+    d.pump(200);
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+}
