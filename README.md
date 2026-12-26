@@ -47,6 +47,7 @@ partial relay delivery.
 | Chats | `i` | Show your invite QR code |
 | Chats | `p` | Edit your profile: name and photo |
 | Chat | `e` | Pick a color emoji from the grid |
+| Emoji | `s` | Search emoji by name; Esc clears |
 | Composing | `Ctrl+E` | Pick a color emoji at the caret |
 | Chats | `8` then Account | Show the address and connection state |
 | Chat | `Enter` | Write a message |

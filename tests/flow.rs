@@ -536,3 +536,40 @@ fn emoji_picker_inserts_into_the_composer() {
         "the composer kept the picked emoji: {lines:?}"
     );
 }
+
+#[test]
+fn emoji_search_filters_by_name() {
+    let (script, log) = server("ready");
+    let (_home, mut d) = driver(script);
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Chats"));
+    d.keys("enter");
+    assert!(pump_until(&mut d, 5000, |d| d.title() == "Alice"));
+    d.pump(200);
+    d.keys("e");
+    assert!(pump_until(&mut d, 1000, |d| d.title() == "Emoji"));
+    d.pump(100);
+    d.keys("s");
+    d.pump(50);
+    d.keys("type rocket");
+    d.pump(100);
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+    d.keys("enter");
+    assert!(pump_until(&mut d, 1000, |d| d.title() == "Alice"));
+    d.keys("type hi\nenter");
+    assert!(
+        pump_until(&mut d, 5000, |_| has_param(
+            &log,
+            "misc_send_text_message",
+            "hi"
+        )),
+        "the searched emoji and text send"
+    );
+    let lines = requests(&log);
+    assert!(
+        lines
+            .iter()
+            .any(|(m, l)| { m == "misc_send_text_message" && l.contains("\\ud83d\\ude80hi") }),
+        "search picked the rocket emoji: {lines:?}"
+    );
+    assert!(d.lint().is_empty(), "{:?}", d.lint());
+}

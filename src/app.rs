@@ -10,6 +10,7 @@ use gh0st_app::{Pick, PickSpec};
 use gh0st_core::json::Value;
 use gh0st_core::rt;
 use gh0st_ui::color::mix;
+use gh0st_ui::icon::{self, IconSize};
 use gh0st_ui::text::fold;
 use gh0st_ui::widgets;
 use gh0st_ui::{Rect, Theme};
@@ -43,6 +44,7 @@ const SAVE_FILE: u32 = 25;
 const OPEN_FILES: u32 = 26;
 const FILES_DELETE: u32 = 27;
 const SEND_EMOJI: u32 = 28;
+const EMOJI_FIND: u32 = 29;
 
 const D_FILE_DELETE: u32 = 105;
 
@@ -237,6 +239,7 @@ pub struct DeltaChat {
     profile_list: List,
     emoji_at: usize,
     emoji_top: usize,
+    emoji_search: Search,
     emoji_was_composing: bool,
     next_temp: u32,
     files: Vec<FileEntry>,
@@ -303,6 +306,7 @@ impl DeltaChat {
             profile_list,
             emoji_at: 0,
             emoji_top: 0,
+            emoji_search: Search::new(),
             emoji_was_composing: false,
             next_temp: u32::MAX,
             files: Vec::new(),
@@ -673,12 +677,14 @@ impl DeltaChat {
         }
         self.emoji_at = 0;
         self.emoji_top = 0;
+        self.emoji_search.cancel();
         self.screen = Screen::Emoji;
     }
 
     fn insert_emoji(&mut self, emoji: char) {
         self.composer.key(Key::Char(emoji));
         self.composing = true;
+        self.emoji_search.cancel();
         self.screen = Screen::Chat;
     }
 
@@ -687,7 +693,22 @@ impl DeltaChat {
             self.composing = false;
             self.composer.take();
         }
+        self.emoji_search.cancel();
         self.screen = Screen::Chat;
+    }
+
+    fn emoji_results(&self) -> Vec<usize> {
+        if self.emoji_search.query().trim().is_empty() {
+            return (0..EMOJIS.len()).collect();
+        }
+        self.emoji_search
+            .rank(EMOJIS.len(), |i| self.emoji_search.score(&[EMOJIS[i].name]))
+    }
+
+    fn start_emoji_search(&mut self) {
+        self.emoji_search.start();
+        self.emoji_at = 0;
+        self.emoji_top = 0;
     }
 
     fn send_composer(&mut self, cx: &mut Cx) {
@@ -2065,9 +2086,9 @@ fn message_body(m: &Message) -> String {
     if m.is_attachment() {
         let label = attachment_kind(&m.view_type);
         let mut body = if name.is_empty() {
-            format!("[{label}]")
+            label.to_string()
         } else {
-            format!("[{label}] {name}")
+            name
         };
         if !m.text.is_empty() {
             body.push('\n');
@@ -2163,6 +2184,8 @@ struct Block {
     outgoing: bool,
     failed: bool,
     header: String,
+    icon: Option<&'static str>,
+    icon_w: i32,
     lines: Vec<String>,
     height: i32,
     bubble_w: i32,
@@ -2186,6 +2209,8 @@ fn block_layout(t: &Theme, width: i32, m: &Message, connected: bool) -> Block {
             outgoing: false,
             failed: false,
             header: String::new(),
+            icon: None,
+            icon_w: 0,
             lines,
             height,
             bubble_w: 0,
@@ -2197,10 +2222,12 @@ fn block_layout(t: &Theme, width: i32, m: &Message, connected: bool) -> Block {
         body.push('\n');
         body.push_str(err);
     }
-    let text_w = (width - 8 - 2 * pad_h).max(20);
+    let icon = m.is_attachment().then(|| attachment_icon(&m.view_type));
+    let icon_w = if icon.is_some() { 16 + 6 } else { 0 };
+    let text_w = (width - 8 - 2 * pad_h - icon_w).max(20);
     let lines = fold_paragraphs(t.f.body, &body, text_w);
     let max_w = lines.iter().map(|l| t.f.body.measure(l)).max().unwrap_or(0);
-    let bubble_w = (max_w + 2 * pad_h).clamp(36, width - 8);
+    let bubble_w = (max_w + icon_w + 2 * pad_h).clamp(36, width - 8);
     let bubble_h = lines.len() as i32 * t.f.body.line + 2 * pad_v;
     let time = if m.timestamp > 0 {
         let tm = rt::local_at(m.timestamp);
@@ -2228,6 +2255,8 @@ fn block_layout(t: &Theme, width: i32, m: &Message, connected: bool) -> Block {
         outgoing,
         failed,
         header,
+        icon,
+        icon_w,
         lines,
         height,
         bubble_w,
@@ -2283,7 +2312,9 @@ impl Page for DeltaChat {
     }
 
     fn typing(&self) -> bool {
-        self.screen == Screen::Email || (self.screen == Screen::Chat && self.composing)
+        self.screen == Screen::Email
+            || (self.screen == Screen::Chat && self.composing)
+            || (self.screen == Screen::Emoji && self.emoji_search.active())
     }
 
     fn bars(&self) -> Bars {
@@ -2298,6 +2329,7 @@ impl Page for DeltaChat {
             Screen::Chat if self.composing => {
                 Bars::top().hints([("Esc", "cancel"), ("Enter", "send")])
             }
+            Screen::Emoji if self.emoji_search.active() => Bars::top().search(&self.emoji_search),
             _ => Bars::top(),
         }
     }
@@ -2366,6 +2398,15 @@ impl Page for DeltaChat {
                     Command::action(LEAVE_OR_DELETE, label)
                         .keys(if is_group { "l" } else { "d" })
                         .confirm()
+                        .opens(),
+                );
+            }
+            Screen::Emoji if !self.emoji_search.active() => {
+                c.group("Emoji");
+                c.add(
+                    Command::action(EMOJI_FIND, "Search by name")
+                        .keys("s")
+                        .chip(6, "search", "Find")
                         .opens(),
                 );
             }
@@ -2461,6 +2502,7 @@ impl Page for DeltaChat {
             }
             WRITE => self.start_composing(),
             SEND_EMOJI => self.open_emoji_picker(),
+            EMOJI_FIND => self.start_emoji_search(),
             SEND_FILE => self.pick_send_file(cx),
             SAVE_FILE => self.pick_save_file(cx),
             FILES_DELETE => self.delete_file(cx),
@@ -2885,7 +2927,12 @@ impl Page for DeltaChat {
                 false
             }
             Screen::Emoji => {
-                self.close_emoji_picker();
+                if self.emoji_search.cancel() {
+                    self.emoji_at = 0;
+                    self.emoji_top = 0;
+                } else {
+                    self.close_emoji_picker();
+                }
                 let _ = cx;
                 false
             }
@@ -2957,7 +3004,27 @@ impl Page for DeltaChat {
                 }
             }
             Screen::Emoji => {
-                let last = EMOJIS.len().saturating_sub(1);
+                if self.emoji_search.active() {
+                    match self.emoji_search.key(key) {
+                        Some(Edit::Changed) => {
+                            self.emoji_at = 0;
+                            self.emoji_top = 0;
+                            return;
+                        }
+                        Some(Edit::Submit) => {
+                            let results = self.emoji_results();
+                            if let Some(&idx) = results.get(self.emoji_at) {
+                                let emoji = EMOJIS[idx].ch;
+                                self.insert_emoji(emoji);
+                            }
+                            return;
+                        }
+                        Some(_) => return,
+                        None => {}
+                    }
+                }
+                let results = self.emoji_results();
+                let last = results.len().saturating_sub(1);
                 let at = match key {
                     Key::Up => self.emoji_at.saturating_sub(EMOJI_COLS),
                     Key::Down => (self.emoji_at + EMOJI_COLS).min(last),
@@ -2972,7 +3039,8 @@ impl Page for DeltaChat {
                     Key::Other(codes::HOME) => 0,
                     Key::Other(codes::END) => last,
                     Key::Enter => {
-                        if let Some(&emoji) = EMOJIS.get(self.emoji_at) {
+                        if let Some(&idx) = results.get(self.emoji_at) {
+                            let emoji = EMOJIS[idx].ch;
                             self.insert_emoji(emoji);
                         }
                         return;
@@ -2986,7 +3054,10 @@ impl Page for DeltaChat {
                 } else if row >= self.emoji_top + EMOJI_ROWS {
                     self.emoji_top = row + 1 - EMOJI_ROWS;
                 }
-                let max_top = EMOJIS.len().div_ceil(EMOJI_COLS).saturating_sub(EMOJI_ROWS);
+                let max_top = results
+                    .len()
+                    .div_ceil(EMOJI_COLS)
+                    .saturating_sub(EMOJI_ROWS);
                 self.emoji_top = self.emoji_top.min(max_top);
             }
             Screen::Chat => {
@@ -3153,13 +3224,19 @@ impl Page for DeltaChat {
                 ui.list(&self.profile_list, &rows);
             }
             Screen::Emoji => {
-                draw_emoji_grid(ui, self.emoji_at, self.emoji_top);
+                let results = self.emoji_results();
+                if results.is_empty() {
+                    ui.message("search", "No emoji match");
+                } else {
+                    let at = self.emoji_at.min(results.len() - 1);
+                    draw_emoji_grid(ui, &results, at, self.emoji_top);
+                }
             }
         }
     }
 }
 
-fn draw_emoji_grid(ui: &mut Ui, at: usize, top: usize) {
+fn draw_emoji_grid(ui: &mut Ui, results: &[usize], at: usize, top: usize) {
     let t = *ui.theme();
     let area = ui.area();
     let pad = t.m.margin;
@@ -3179,9 +3256,10 @@ fn draw_emoji_grid(ui: &mut Ui, at: usize, top: usize) {
     for row in 0..EMOJI_ROWS {
         for col in 0..EMOJI_COLS {
             let i = (top + row) * EMOJI_COLS + col;
-            let Some(&emoji) = EMOJIS.get(i) else {
+            let Some(&index) = results.get(i) else {
                 continue;
             };
+            let emoji = EMOJIS[index].ch;
             let r = Rect::new(
                 x0 + col as i32 * (side + gap),
                 y0 + row as i32 * (side + gap),
@@ -3205,7 +3283,7 @@ fn draw_emoji_grid(ui: &mut Ui, at: usize, top: usize) {
             }
         }
     }
-    let total_rows = EMOJIS.len().div_ceil(EMOJI_COLS);
+    let total_rows = results.len().div_ceil(EMOJI_COLS);
     let track = Rect::new(x0 + total_w + gap, y0, t.m.scrollbar_w, total_h);
     widgets::scrollbar(c, &t, track, top, EMOJI_ROWS, total_rows);
 }
@@ -3346,11 +3424,17 @@ fn draw_messages(c: &mut gh0st_ui::Canvas, t: &Theme, r: Rect, chat: &ChatView, 
                     t.c.surface
                 };
                 c.round_rect(Rect::new(bx, by, b.bubble_w, bubble_h), t.m.radius, fill);
+                if let Some(name) = b.icon {
+                    let s = IconSize::Bar as i32;
+                    let iy = by + pad_v + (b.line_h - s).max(0) / 2;
+                    let ink = if b.outgoing { t.c.accent } else { t.c.soft() };
+                    icon::draw(c, name, IconSize::Bar, bx + pad_h, iy, ink);
+                }
                 let mut line_y = by + pad_v;
                 for line in &b.lines {
                     if line_y >= r.y && line_y + b.line_h <= r.bottom() {
                         let base = line_y + (b.line_h + t.f.body.cap()) / 2;
-                        t.f.body.draw(c, bx + pad_h, base, line, t.c.fg);
+                        t.f.body.draw(c, bx + pad_h + b.icon_w, base, line, t.c.fg);
                     }
                     line_y += b.line_h;
                 }
