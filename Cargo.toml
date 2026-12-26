@@ -15,7 +15,9 @@ path = "src/main.rs"
 gh0st-app = { git = "https://github.com/jmas/CardPuterZeroOS", branch = "cpz-delta-chat-sdk" }
 gh0st-core = { git = "https://github.com/jmas/CardPuterZeroOS", branch = "cpz-delta-chat-sdk" }
 gh0st-ui = { git = "https://github.com/jmas/CardPuterZeroOS", branch = "cpz-delta-chat-sdk" }
+jpeg-decoder = { version = "0.3", default-features = false }
 libc = "0.2"
+png = "0.17"
 
 # Gh0st's own profile: small code, one unit, no symbols, for a 512 MB device.
 [profile.release]

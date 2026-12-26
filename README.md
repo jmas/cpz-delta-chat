@@ -7,7 +7,9 @@ its JSON-RPC server.
 
 Create a chatmail address or sign in with an existing IMAP/SMTP mailbox, join
 chats by QR invite, send text and files, edit your profile, switch or add
-accounts, and pick color emoji from a grid. On Gh0st OS it keeps checking for
+accounts, and pick color emoji from a grid. Chats show contact and group
+pictures from the Delta Chat core, with colored letter tiles when a chat has
+no picture. On Gh0st OS it keeps checking for
 new messages in the background and posts notifications with a home-screen
 unread count. The UI is a normal SDK app: the OS bars, the keys, the menu
 on `8` and Help on `Fn+H`. Messages are end-to-end encrypted between Delta
