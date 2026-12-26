@@ -13,9 +13,10 @@
     "screenshots": [
       "store/chats.png",
       "store/chat.png",
+      "store/emoji.png",
+      "store/compose.png",
       "store/accounts.png",
-      "store/profile.png",
-      "store/emoji.png"
+      "store/profile.png"
     ],
     "icon": "icon.png",
     "license": "MIT",

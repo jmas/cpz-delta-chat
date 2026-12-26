@@ -97,7 +97,7 @@ def seed():
     chats[10] = {
         "kind": "ChatListItem", "id": 10, "name": "Alice",
         "color": "#347700", "chatType": "Single",
-        "summaryText1": "", "summaryText2": "See you at 6",
+        "summaryText1": "", "summaryText2": "See you at 6 👋",
         "summaryStatus": 0, "freshMessageCounter": 2,
         "isContactRequest": False, "isGroup": False,
         "isArchived": False, "isMuted": False, "isPinned": False,
@@ -117,7 +117,7 @@ def seed():
         make_message(4, 10, 10,
                      "A long message with enough words to wrap onto a second "
                      "line in the chat view and maybe a third one too, so the "
-                     "scrollbar has something to show.", 1700000120),
+                     "scrollbar has something to show. 😀👍", 1700000120),
         make_message(6, 10, 10, "", 1700000130, view="File",
                      file_name="report.txt", file_path="/tmp/fake/report.txt"),
     ]

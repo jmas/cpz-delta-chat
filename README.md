@@ -18,6 +18,7 @@ This is an unofficial Delta Chat client.
 ![the chat list](store/chats.png)
 ![a chat](store/chat.png)
 ![the profile](store/profile.png)
+![the emoji picker](store/emoji.png)
 
 ## How it works
 
